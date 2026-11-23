@@ -115,13 +115,13 @@ export default function App() {
         {error && !modal && <div className="notice" role="alert"><CircleAlert size={17}/>{error}<button onClick={project ? () => setError('') : load}>{project ? <X size={15}/> : '重试'}</button></div>}
         {project ? view === 'player'
           ? <Player key={project.id} project={project} onProject={applyProject} model={settings} openScenes={() => navigate('scenes')} openCharacters={id => navigate('characters', id)}/>
-          : <Studio key={project.id + view} project={project} onProject={applyProject} onDirtyChange={setDirty} initialTab={view} initialItemId={selectedItem}/>
+          : <Studio key={project.id + view} project={project} onProject={applyProject} onDirtyChange={setDirty}
+              initialTab={view} initialItemId={selectedItem} modelConnected={!!settings && settings.provider !== 'demo'}
+              onOpenModelSettings={() => setModal('settings')}/>
           : !error && <div className="empty-player"><LoaderCircle className="spin"/>正在打开工作空间…</div>}
       </main>
     </div>
-    {modal === 'settings' && <Settings onClose={() => setModal(null)} onSaved={() => {
-      api<ModelSettings>('/settings').then(setSettings).catch(err => setError(err.message))
-    }}/>}
+    {modal === 'settings' && <Settings onClose={() => setModal(null)} onSaved={setSettings}/>}
     {modal === 'projects' && <Dialog title="我的作品" close={() => setModal(null)}>
       <div className="project-list">{projects.map(item => <button disabled={busy} key={item.id} onClick={() => switchProject(item.id)}>
         <FolderOpen size={19}/><strong>{item.title}</strong>{item.id === project?.id && <Check size={17}/>}

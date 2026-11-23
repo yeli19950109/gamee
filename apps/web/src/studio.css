@@ -28,6 +28,8 @@
 .lib-heading { padding: 16px; border-bottom: 1px solid var(--edit-line); }
 .lib-heading h2, .edit-subhead h3, .model-settings h3 { font-size: 14px; }
 .lib-items { display: grid; padding: 7px; gap: 3px; max-height: 65vh; overflow: auto; }
+.lib-create { padding: 10px; border-top: 1px solid var(--edit-line); }
+.lib-create .edit-btn { width: 100%; }
 .studio .lib-item { display: flex; align-items: center; text-align: left; gap: 11px; color: var(--edit-muted); border: 1px solid transparent; width: 100%; background: transparent; border-radius: 9px; padding: 10px; min-width: 0; }
 .studio .lib-item:hover { color: #f1eff7; background: #292938; }
 .studio .lib-item.selected { background: #322e42; color: #ebdefe; border-color: #534961; }

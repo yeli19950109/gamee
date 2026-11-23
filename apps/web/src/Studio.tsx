@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, BookOpen, Clapperboard, FileText, Image as ImageIcon, Plus, Save, Sparkles, Trash2, Upload, UsersRound, X } from 'lucide-react'
 import type { AIKind, Character, ItemKind, LoreEntry, Project, Scene } from '@galgame/shared'
 import { api } from './api'
@@ -10,9 +10,11 @@ type Props = {
   onProject: (project: Project) => void
   initialTab?: StudioTab; initialItemId?: string
   onDirtyChange?: (dirty: boolean) => void
+  modelConnected: boolean
+  onOpenModelSettings: () => void
 }
 type Draft =
-  | { kind: 'project'; item: Pick<Project, 'title' | 'synopsis'> }
+  | { kind: 'project'; item: Pick<Project, 'title' | 'synopsis' | 'worldview'> }
   | { kind: 'characters'; item: Character }
   | { kind: 'lore'; item: LoreEntry }
   | { kind: 'scenes'; item: Scene }
@@ -21,12 +23,27 @@ const icons = { project: FileText, characters: UsersRound, lore: BookOpen, scene
 const pageTitles = { project: '剧本工坊', characters: '角色卡', lore: '世界书', scenes: '场景库' }
 const names = { project: '作品设定', characters: '角色卡', lore: '世界条目', scenes: '场景' }
 const aiNames: Record<AIKind, string> = {
-  plot: '剧情大纲', character: '角色卡', lore: '世界条目', scene: '场景', dialogue: '对话', portrait: '立绘', background: '场景背景',
+  plot: '剧情大纲', worldview: '世界观', character: '角色卡', lore: '世界条目', scene: '场景', dialogue: '对话', portrait: '立绘', background: '场景背景',
+}
+const editExamples: Record<AIKind, string> = {
+  worldview: '让这座城市的居民每逢雨夜都会失去一段记忆。补充这一规则对日常生活的影响。',
+  plot: '把两人重逢的时间提前到第二幕，在结尾回收旧车票的伏笔。',
+  character: '她曾是车站的值班员。把这段经历写进背景，对话示例里让她习惯用报站的语气说话。',
+  lore: '补充这座灯塔在雾天发出信号的规则，并把“雾笛”加到触发词。',
+  scene: '把相遇地点改到闭站后的售票厅，保留两人交换信件的情节。',
+  dialogue: '让她把关心藏在玩笑里，用两句短对白替换最后的独白。',
+  portrait: '改成被晚风吹起的短发，保留原有的眼睛颜色和制服。',
+  background: '把站台的午后阳光换成夜雨，在轨道上添一点信号灯的倒影。',
+}
+const createExamples: Record<ItemKind, string> = {
+  characters: '写一张角色卡。她是熟悉旧车站时刻表的邮递员，却从来不肯坐火车。',
+  lore: '新建一条关于雾笛的设定，写明触发词和居民听到它时的习俗。',
+  scenes: '写一个在闭站后发生的重逢场景，包含对话和三个可以继续的行动。',
 }
 const primaryAI = { project: 'plot', characters: 'character', lore: 'lore', scenes: 'scene' } as const
 
 function readDraft(project: Project, tab: StudioTab, id?: string): Draft | null {
-  if (tab === 'project') return { kind: tab, item: { title: project.title, synopsis: project.synopsis } }
+  if (tab === 'project') return { kind: tab, item: { title: project.title, synopsis: project.synopsis, worldview: project.worldview } }
   if (tab === 'characters') {
     const item = project.characters.find(entry => entry.id === id) ?? project.characters[0]
     return item ? { kind: tab, item } : null
@@ -46,12 +63,16 @@ function newDraft(kind: ItemKind): Draft {
   return { kind, item: { id, title: '新场景', location: '', summary: '', dialogue: [], choices: [], backgroundUrl: '', backgroundPrompt: '' } }
 }
 
-function Field({ label, value, onChange, rows, placeholder }: {
-  label: string; value: string; onChange: (value: string) => void; rows?: number; placeholder?: string
+function Field({ label, value, onChange, rows, placeholder, action }: {
+  label: string; value: string; onChange: (value: string) => void; rows?: number; placeholder?: string; action?: ReactNode
 }) {
-  return <label className="edit-field"><span>{label}</span>{rows
-    ? <textarea rows={rows} value={value} placeholder={placeholder} onChange={event => onChange(event.target.value)} />
-    : <input value={value} placeholder={placeholder} onChange={event => onChange(event.target.value)} />}</label>
+  const id = useId()
+  return <div className="edit-field">
+    <div className="edit-subhead"><label className="edit-label" htmlFor={id}>{label}</label>{action}</div>
+    {rows
+      ? <textarea id={id} rows={rows} value={value} placeholder={placeholder} onChange={event => onChange(event.target.value)} />
+      : <input id={id} value={value} placeholder={placeholder} onChange={event => onChange(event.target.value)} />}
+  </div>
 }
 
 function Subsection({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
@@ -98,7 +119,9 @@ function CharacterFields({ item, set, extra }: { item: Character; set: (item: Ch
     <Field label="姓名" value={item.name} onChange={value => patch('name', value)} />
     <Field label="角色描述" rows={3} value={item.description} onChange={value => patch('description', value)} />
     <Field label="性格" rows={2} value={item.personality} onChange={value => patch('personality', value)} />
+    <Field label="角色背景 / 初始情境" rows={3} value={item.scenario ?? ''} onChange={value => patch('scenario', value)} />
     <Field label="开场白" rows={3} value={item.firstMessage} onChange={value => patch('firstMessage', value)} />
+    <Field label="对话示例" rows={4} value={item.dialogueExample ?? ''} onChange={value => patch('dialogueExample', value)} />
     <ArtFields label="角色立绘" url={item.portraitUrl} prompt={item.portraitPrompt}
       onUrl={value => patch('portraitUrl', value)} onPrompt={value => patch('portraitPrompt', value)} {...extra} />
   </div>
@@ -170,7 +193,7 @@ function SceneFields({ item, set, project, onDialogueAI, extra }: { item: Scene;
 
 function itemName(draft: Draft) { return draft.kind === 'characters' ? draft.item.name : draft.item.title }
 
-export default function Studio({ project, onProject, initialItemId, initialTab: tab = 'project', onDirtyChange }: Props) {
+export default function Studio({ project, onProject, initialItemId, initialTab: tab = 'project', onDirtyChange, modelConnected, onOpenModelSettings }: Props) {
   const [draft, setDraft] = useState<Draft | null>(() => readDraft(project, tab, initialItemId))
   const [dirty, setDirty] = useState(false)
   const [busy, setBusy] = useState('')
@@ -184,6 +207,7 @@ export default function Studio({ project, onProject, initialItemId, initialTab: 
   const base = '/projects/' + project.id
   const itemId = draft && draft.kind !== 'project' ? draft.item.id : undefined
   const existing = draft && (draft.kind === 'project' || project[draft.kind].some(item => item.id === itemId))
+  const creatingWithAI = tab !== 'project' && !existing && aiKind === primaryAI[tab]
 
   useEffect(() => {
     onDirtyChange?.(dirty)
@@ -197,7 +221,7 @@ export default function Studio({ project, onProject, initialItemId, initialTab: 
   function change(value: Draft) { setDraft(value); setDirty(true); setNotice('') }
   function showAI(kind: AIKind) {
     setAIKind(kind)
-    setInstruction('')
+    if (kind !== aiKind) setInstruction('')
     setTimeout(() => instructionField.current?.focus(), 0)
   }
   function apply(result: Project, id?: string) {
@@ -214,7 +238,13 @@ export default function Studio({ project, onProject, initialItemId, initialTab: 
     if (!draft) throw new Error('请先选择编辑内容')
     if (!itemName(draft).trim()) throw new Error('请填写名称后再保存')
     if (draft.kind === 'scenes' && draft.item.choices.some(choice => !choice.text.trim())) throw new Error('请填写每个分支选项的行动文字')
-    if (draft.kind === 'project') return api<Project>(base, 'PATCH', draft.item)
+    if (draft.kind === 'project') {
+      const changes: Partial<typeof draft.item> = {}
+      for (const field of ['title', 'synopsis', 'worldview'] as const) {
+        if (draft.item[field] !== project[field]) changes[field] = draft.item[field]
+      }
+      return api<Project>(base, 'PATCH', changes)
+    }
     return api<Project>(base + '/items/' + draft.kind + '/' + draft.item.id, 'PUT', { item: draft.item })
   }
   function save() {
@@ -229,12 +259,12 @@ export default function Studio({ project, onProject, initialItemId, initialTab: 
   function generate() {
     if (!aiKind || !instruction.trim()) return
     void run('AI 正在创作…', async () => {
-      const create = tab !== 'project' && !existing && !dirty && aiKind === primaryAI[tab]
+      const create = creatingWithAI && !dirty
       const before = create ? project : await saveBeforeRequest()
       const result = await api<Project>(base + '/ai', 'POST', { kind: aiKind, itemId: create ? undefined : itemId, instruction: instruction.trim() })
       const id = create ? result[tab].find(item => !before[tab].some(old => old.id === item.id))?.id : itemId
       apply(result, id)
-      setNotice('AI 修改已保存')
+      setNotice(creatingWithAI ? '已新建' + aiNames[aiKind] : aiNames[aiKind] + '修改已保存')
     })
   }
   function renderImage(kind: 'portrait' | 'background') {
@@ -276,7 +306,11 @@ export default function Studio({ project, onProject, initialItemId, initialTab: 
     })
   }
 
-  const createItem = () => { if (tab !== 'project' && allowLeave()) select(newDraft(tab)) }
+  function createItem(withAI = false) {
+    if (tab === 'project' || !allowLeave()) return
+    select(newDraft(tab))
+    if (withAI) showAI(primaryAI[tab])
+  }
   const ListIcon = icons[tab]
   return <div className="studio">
     <fieldset className="studio-controls" disabled={Boolean(busy)}>
@@ -286,7 +320,7 @@ export default function Studio({ project, onProject, initialItemId, initialTab: 
       </div></div>
       <div className={tab === 'project' ? '' : 'studio-layout'}>
         {tab !== 'project' && <aside className="studio-panel">
-          <div className="lib-heading"><h2>{names[tab]} · {project[tab].length}</h2><button title={'新建' + names[tab]} aria-label={'新建' + names[tab]} className="edit-icon" type="button" onClick={createItem}><Plus size={17} /></button></div>
+          <div className="lib-heading"><h2>{names[tab]} · {project[tab].length}</h2><button title={'新建' + names[tab]} aria-label={'新建' + names[tab]} className="edit-icon" type="button" onClick={() => createItem()}><Plus size={17} /></button></div>
           <div className="lib-items">{project[tab].map(entry => {
             const image = 'portraitUrl' in entry ? entry.portraitUrl : 'backgroundUrl' in entry ? entry.backgroundUrl : ''
             return <button className={'lib-item' + (entry.id === itemId ? ' selected' : '')} type="button" key={entry.id} onClick={() => { if (itemId !== entry.id && allowLeave()) select(readDraft(project, tab, entry.id)) }}>
@@ -294,27 +328,34 @@ export default function Studio({ project, onProject, initialItemId, initialTab: 
               <span className="lib-name">{'name' in entry ? entry.name : entry.title}</span>
             </button>
           })}{!project[tab].length && <p className="lib-empty">暂无{names[tab]}</p>}</div>
+          <div className="lib-create"><AIButton label={'AI 新建' + names[tab]} onClick={() => createItem(true)} /></div>
         </aside>}
         <article className={'edit-form' + (tab === 'project' ? ' project-form' : '') + (!draft ? ' studio-empty' : '')}>
           {error && <p className="edit-error" role="alert">{error}</p>}
           {(notice || busy) && <p className="edit-notice" role="status">{busy || notice}</p>}
-          {!draft ? <><h2>创建第一个{names[tab]}</h2><button type="button" className="edit-btn primary" onClick={createItem}><Plus size={15} />新建{names[tab]}</button></> : <>
+          {!draft ? <><h2>创建第一个{names[tab]}</h2><button type="button" className="edit-btn primary" onClick={() => createItem()}><Plus size={15} />新建{names[tab]}</button></> : <>
             <div className="edit-form-heading"><h2>{draft.kind === 'project' ? '作品设定' : itemName(draft) || '未命名'}</h2>
-              <AIButton label={'AI ' + (existing ? '改写' : '生成') + (tab === 'project' ? '剧情' : names[tab])} onClick={() => showAI(primaryAI[tab])} />
+              {tab !== 'project' && <AIButton label={'让 AI ' + (existing ? '修改' : '编写') + names[tab]} onClick={() => showAI(primaryAI[tab])} />}
             </div>
             {aiKind && <section className="ai-box">
-              <label className="edit-field"><span>给 AI 的{aiNames[aiKind]}创作指令</span>
-                <textarea rows={3} ref={instructionField} value={instruction} placeholder="例如：保留轻松的语气，加入一个关于旧照片的线索。" onChange={event => setInstruction(event.target.value)} />
+              <label className="edit-field"><span>{creatingWithAI ? '新建' : '修改'}{aiNames[aiKind]}的要求</span>
+                <textarea rows={3} ref={instructionField} value={instruction} placeholder={creatingWithAI ? createExamples[tab] : editExamples[aiKind]} onChange={event => setInstruction(event.target.value)} />
               </label>
-              <div className="ai-run"><span className="edit-hint">{aiKind === 'portrait' || aiKind === 'background'
-                ? '保存画面提示词，已接入生图服务时同时更新图片' : '当前编辑与生成结果会保存到作品'}</span>
+              <div className="ai-run"><span className="edit-hint">{!modelConnected ? '连接语言模型后即可提交这条要求。'
+                : aiKind === 'portrait' || aiKind === 'background' ? '保存画面提示词，已接入生图服务时同时更新图片' : '当前编辑与生成结果会保存到作品'}</span>
                 <button type="button" className="edit-btn" onClick={() => setAIKind(null)}>取消</button>
-                <button type="button" className="edit-btn primary" disabled={!instruction.trim()} onClick={generate}><Sparkles size={14} />开始创作</button>
+                {modelConnected
+                  ? <button type="button" className="edit-btn primary" disabled={!instruction.trim()} onClick={generate}><Sparkles size={14} />{creatingWithAI ? '生成并保存' : '修改并保存'}</button>
+                  : <button type="button" className="edit-btn primary" onClick={onOpenModelSettings}>连接模型</button>}
               </div>
             </section>}
             {draft.kind === 'project' && <div className="edit-fields">
               <Field label="作品名称" value={draft.item.title} onChange={title => change({ ...draft, item: { ...draft.item, title } })} />
-              <Field label="剧情大纲" rows={7} value={draft.item.synopsis} onChange={synopsis => change({ ...draft, item: { ...draft.item, synopsis } })} />
+              <Field label="全局世界观" rows={5} value={draft.item.worldview} placeholder="写下故事的时代、社会秩序和贯穿全篇的世界规则。"
+                action={<AIButton label="让 AI 修改世界观" onClick={() => showAI('worldview')} />}
+                onChange={worldview => change({ ...draft, item: { ...draft.item, worldview } })} />
+              <Field label="剧情大纲" rows={7} value={draft.item.synopsis} action={<AIButton label="让 AI 修改剧情大纲" onClick={() => showAI('plot')} />}
+                onChange={synopsis => change({ ...draft, item: { ...draft.item, synopsis } })} />
             </div>}
             {draft.kind === 'characters' && <CharacterFields item={draft.item} set={item => change({ ...draft, item })} extra={{ onAI: () => showAI('portrait'), onGenerate: () => renderImage('portrait'), onUpload: uploadArt }} />}
             {draft.kind === 'lore' && <LoreFields key={revision} item={draft.item} set={item => change({ ...draft, item })} />}

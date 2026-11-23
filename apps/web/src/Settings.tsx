@@ -12,7 +12,7 @@ const providers: { id: Provider; name: string; example: string }[] = [
   { id: 'compatible', name: 'OpenAI 兼容接口', example: '填写服务提供的模型 ID' },
 ]
 
-type Props = { onClose: () => void; onSaved: () => void }
+type Props = { onClose: () => void; onSaved: (settings: ModelSettings) => void }
 export default function Settings({ onClose, onSaved }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [initial, setInitial] = useState<ModelSettings | null>(null)
@@ -42,11 +42,11 @@ export default function Settings({ onClose, onSaved }: Props) {
     if (!draft) return
     setSaving(true); setError('')
     try {
-      await api<ModelSettings>('/settings', 'PUT', {
+      const saved = await api<ModelSettings>('/settings', 'PUT', {
         provider: draft.provider, model: draft.model.trim(), baseURL: draft.baseURL.trim(),
         imageEndpoint: draft.imageEndpoint.trim(), apiKey: clearKey ? '' : apiKey.trim() || undefined,
       })
-      onSaved()
+      onSaved(saved)
       onClose()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
