@@ -326,3 +326,26 @@ test('native strict scene revisions can patch one initial coordinate without rep
     expect(project.scenes[0]!.initialStaging![0]!.x).toBe(45)
   } finally { mock.mockRestore() }
 })
+
+test('a strict native model patches dialogue-box placement and zero opacity without receiving uploaded artwork', async () => {
+  const project: Project = { ...empty, dialogueBox: { mode: 'shared', base: {
+    background: { type: 'image', value: 'data:image/png;base64,cHJpdmF0ZS1ib3g=' }, fontSize: 21,
+  }, characters: {} } }
+  const mock = spyOn(transport, 'fetch').mockImplementation(async (_url, init) => {
+    const body = JSON.parse(String(init?.body))
+    expect(String(init?.body)).not.toContain('cHJpdmF0ZS1ib3g=')
+    const schema = body.text.format.schema
+    expect(schema.required.sort()).toEqual(Object.keys(schema.properties).sort())
+    expect(schema.required).toContain('position')
+    const patch = Object.fromEntries(schema.required.map((field: string) => [field, null]))
+    patch.position = 'top'; patch.opacity = 0; patch.borderRadius = 0
+    return Response.json({ created_at: 1, output: [{ type: 'message', role: 'assistant', id: 'box',
+      content: [{ type: 'output_text', annotations: [], text: JSON.stringify(patch) }] }], usage: { input_tokens: 1, output_tokens: 1 } })
+  })
+  try {
+    const result = await authorWithAI(project, { kind: 'dialogueBox', instruction: '对白框置顶、直角，背景透明' },
+      { ...settings, provider: 'openai', apiKey: 'mock-key' })
+    expect(result.dialogueBox!.base).toEqual({ ...project.dialogueBox!.base, position: 'top', opacity: 0, borderRadius: 0 })
+    expect(project.dialogueBox!.base.position).toBeUndefined()
+  } finally { mock.mockRestore() }
+})

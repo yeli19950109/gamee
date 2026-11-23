@@ -89,7 +89,7 @@ test('step events stream before commit; current-line edits, choices and clock pe
     const first = JSON.parse(new TextDecoder().decode((await reader.read()).value))
     expect(first).toMatchObject({ type: 'step', step: { tool: 'writeCurrentLine', changed: true },
       preview: { turn: { dialogue: [{ text: '雨很大。' }, { text: '请收下这枚车票。' }] } } })
-    expect(Object.keys(first.preview).sort()).toEqual(['cast', 'choices', 'portrait', 'projectTitle', 'scene', 'turn'])
+    expect(Object.keys(first.preview).sort()).toEqual(['cast', 'choices', 'dialogueBoxStyle', 'portrait', 'projectTitle', 'scene', 'turn'])
     expect(Object.keys(first.preview.portrait).sort()).toEqual(['id', 'name', 'portraitUrl'])
     expect(first.preview.cast).toEqual([expect.objectContaining({ id: 'director-actor', name: '澪' })])
     expect(store.read(project.id).revision).toBe(0)

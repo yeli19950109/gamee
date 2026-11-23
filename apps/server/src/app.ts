@@ -4,6 +4,7 @@ import { authorWithAI } from './ai'
 import { directUnscoredLine } from './auto-performance'
 import { runAuthorAgent } from './author-agent'
 import { HttpError } from './errors'
+import { validateBoxSettings } from './dialogue-box'
 import { importFile } from './imports'
 import { readPhoneThread, sendPhoneMessage } from './phone'
 import { importLive2D, readLive2DAsset } from './model-assets'
@@ -52,9 +53,11 @@ export function createApp(store: StudioStore) {
       if (body.synopsis !== undefined) project.synopsis = body.synopsis
       if (body.worldview !== undefined) project.worldview = body.worldview
       if (body.timeSettings) project.timeSettings = body.timeSettings
+      if (body.dialogueBox === null) delete project.dialogueBox
+      else if (body.dialogueBox !== undefined) project.dialogueBox = validateBoxSettings(project, body.dialogueBox)
       return project
     }), { body: t.Object({
-      title: t.Optional(t.String()), synopsis: t.Optional(t.String()), worldview: t.Optional(t.String()),
+      title: t.Optional(t.String()), synopsis: t.Optional(t.String()), worldview: t.Optional(t.String()), dialogueBox: t.Optional(t.Unknown()),
       timeSettings: t.Optional(t.Object({
         startMinutes: t.Integer({ minimum: 0, maximum: 1439 }),
         minutesPerTurn: t.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),

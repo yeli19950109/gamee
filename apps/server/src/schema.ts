@@ -45,7 +45,7 @@ export const itemBody = t.Object({ item: t.Union([character, lore, scene]) })
 export const aiBody = t.Object({
   kind: t.Union([
     t.Literal('character'), t.Literal('lore'), t.Literal('scene'), t.Literal('dialogue'),
-    t.Literal('portrait'), t.Literal('background'), t.Literal('plot'), t.Literal('worldview'),
+    t.Literal('portrait'), t.Literal('background'), t.Literal('plot'), t.Literal('worldview'), t.Literal('dialogueBox'),
   ]), itemId: t.Optional(string), instruction: value,
 })
 export const settingsBody = t.Object({

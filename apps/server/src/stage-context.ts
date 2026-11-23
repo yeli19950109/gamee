@@ -1,7 +1,8 @@
 import { isDeepStrictEqual } from 'node:util'
-import { getCurrentMinutes, getGameTime, getPerformanceLines, resolvePerformance, resolveStagePlacement, getSceneCast, getSpeakingCharacterId, type Choice, type Dialogue, type PerformanceCue, type Project, type Scene, type StagePreview } from '@galgame/shared'
+import { getCurrentMinutes, getGameTime, resolveDialogueBoxStyle, getPerformanceLines, resolvePerformance, resolveStagePlacement, getSceneCast, getSpeakingCharacterId, type Choice, type Dialogue, type PerformanceCue, type Project, type Scene, type StagePreview } from '@galgame/shared'
 import { characterContext, sceneContext } from './asset-context'
 import { HttpError } from './errors'
+import { describeBoxStyle, dialogueBoxContext } from './dialogue-box'
 import { validatePerformance, validatePerformanceEdits } from './performance'
 
 function currentStage(project: Project) {
@@ -12,12 +13,14 @@ function currentStage(project: Project) {
   return { play, turn, scene }
 }
 
-export function stagePreview(project: Project): StagePreview {
+export function stagePreview(project: Project, lineIndex = 0): StagePreview {
   const { scene, turn, play } = currentStage(project)
   const cast = getSceneCast(scene, project.characters).map(({ id, name, portraitUrl, portraitType, gifUrl, live2dModelUrl, looks, live2dCatalog, imageExpressions }) =>
     ({ id, name, portraitUrl, portraitType, gifUrl, live2dModelUrl, looks, live2dCatalog, imageExpressions }))
   const character = cast[0]
+  const line = turn.dialogue[Math.min(lineIndex, Math.max(0, turn.dialogue.length - 1))]
   return {
+    dialogueBoxStyle: resolveDialogueBoxStyle(project.dialogueBox, project.characters, line),
     projectTitle: project.title, scene: { ...scene }, turn: { ...turn }, choices: play.choices, cast,
     portrait: character && { id: character.id, name: character.name, portraitUrl: character.portraitUrl },
   }
@@ -37,6 +40,7 @@ export function stageContext(project: Project, index: number) {
     && turn.dialogue.some(line => line.characterId ? line.characterId === person.id : line.speaker === person.name))
   return {
     project: project.title, synopsis: project.synopsis, worldview: project.worldview,
+    dialogueBox: dialogueBoxContext(project), currentDialogueBox: describeBoxStyle(resolveDialogueBoxStyle(project.dialogueBox, project.characters, turn.dialogue[lineIndex])),
     scene: sceneContext(scene), cast: cast.map(characterContext), offstageSpeakers: offstageSpeakers.map(characterContext),
     currentPerformance, speakingCharacterId: getSpeakingCharacterId(cast, turn.dialogue, lineIndex),
     turnNumber: play.history.length, currentTurn: turn, choices: play.choices, lineIndex,

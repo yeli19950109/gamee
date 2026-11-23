@@ -6,6 +6,7 @@ import { languageModel } from './ai'
 import { HttpError } from './errors'
 import { putItem, renderArt } from './items'
 import { characterContext, sceneContext } from './asset-context'
+import { applyDialogueBoxPatch, boxInstructions, dialogueBoxContext, dialogueBoxPatchSchema } from './dialogue-box'
 import { setGameTime } from './play'
 import { cueFields, initialStagingSchema, patchInitialStaging, normalizePerformance, performanceSchema, validateSceneEdits } from './performance'
 import type { ServerSettings } from './settings'
@@ -32,7 +33,7 @@ function applyFields<T extends object>(original: T, fields: { [K in keyof T]?: T
 function inspect(project: Project) {
   return {
     id: project.id, title: project.title, worldview: project.worldview, synopsis: project.synopsis,
-    characters: project.characters.map(characterContext),
+    dialogueBox: dialogueBoxContext(project), characters: project.characters.map(characterContext),
     lore: project.lore.map(({ source: _source, ...fields }) => fields),
     scenes: project.scenes.map(sceneContext),
   }
@@ -49,7 +50,7 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
   const steps: AgentStep[] = []
   const failures: { tool: string; message: string }[] = []
   let queue = Promise.resolve()
-  let previousPreview = stage && stagePreview(draft)
+  let previousPreview = stage && stagePreview(draft, stage.lineIndex)
 
   // The SDK can execute a batch concurrently. Let reads and writes see a single ordered draft.
   function execute<T extends { label: string; changed: boolean }>(name: string, action: () => T | Promise<T>) {
@@ -60,7 +61,7 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
       const step = { tool: name, label: receipt.label, changed: receipt.changed }
       steps.push(step)
       if (stage) {
-        const next = receipt.changed ? stagePreview(draft) : previousPreview
+        const next = receipt.changed ? stagePreview(draft, stage.lineIndex) : previousPreview
         stage.onStep(step, isDeepStrictEqual(previousPreview, next) ? undefined : next)
         previousPreview = next
       }
@@ -120,6 +121,18 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
         execute: () => execute('inspectProject', () => ({
           ...inspect(draft), currentStage: stage && stageContext(draft, stage.lineIndex), label: '读取作品草稿', changed: false,
         })),
+      }),
+      setDialogueBox: tool({
+        description: '编排作品对白框。base 改全员默认，character 按角色 ID 改专属覆盖，mode 仅切换共用/角色模式。' + boxInstructions,
+        inputSchema: dialogueBoxPatchSchema(settings).extend({
+          target: z.enum(['base', 'character', 'mode']), characterId: editable(nonempty),
+        }),
+        execute: ({ target, characterId, ...patch }) => execute('setDialogueBox', () => {
+          const changed = applyDialogueBoxPatch(draft, target, characterId, patch)
+          const label = target === 'mode' ? '切换对白框模式'
+            : target === 'base' ? '调整全局对白框' : `调整「${existing(draft.characters, characterId)!.name}」对白框`
+          return { label, changed }
+        }),
       }),
       writeProject: tool({
         description: '写入指定的作品名、世界观或剧情大纲。',

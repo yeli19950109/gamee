@@ -6,6 +6,7 @@ import { generateText, Output } from 'ai'
 import { z } from 'zod'
 import { DEFAULT_TIME_SETTINGS, getPerformanceLines, getSceneCastIds, resolveStagePlacement, getCurrentMinutes, getGameTime, getNextMinutes, type AIRequest, type Character, type Choice, type Dialogue, type LoreEntry, type Project, type Scene, type Turn } from '@galgame/shared'
 import { characterContext, sceneContext } from './asset-context'
+import { applyDialogueBoxPatch, boxInstructions, dialogueBoxEditContext, dialogueBoxPatchSchema } from './dialogue-box'
 import { initialStagingSchema, patchInitialStaging, normalizePerformance, performanceSchema, validatePerformance, validateSceneEdits } from './performance'
 import { renderPortrait, renderSceneImage } from './items'
 import { HttpError } from './errors'
@@ -149,6 +150,14 @@ export async function authorWithAI(project: Project, request: AIRequest, setting
   ].filter(Boolean).join('\n')
 
   switch (kind) {
+    case 'dialogueBox': {
+      const context = dialogueBoxEditContext(project, itemId)
+      const patch = await generate(settings, dialogueBoxPatchSchema(settings),
+        `${boxInstructions}\n目标设定：${JSON.stringify(context)}\n作者要求：${instruction}`)
+      const updated = { ...project }
+      applyDialogueBoxPatch(updated, itemId !== undefined ? 'character' : 'base', itemId, patch)
+      return updated
+    }
     case 'worldview': {
       const { worldview } = await generate(settings, z.object({ worldview: requiredText }),
         prompt('创作或修改作品的世界观，描述时代、社会、环境和运行规则。', project.worldview))

@@ -45,6 +45,7 @@ export function deleteItem(project: Project, kind: ItemKind, id: string) {
   if (index === -1) throw new HttpError(404, '找不到这份素材')
   items.splice(index, 1)
   if (kind === 'characters') {
+    if (project.dialogueBox) delete project.dialogueBox.characters[id]
     for (const scene of project.scenes) {
       if (scene.portraitCharacterId === id) delete scene.portraitCharacterId
       if (scene.castIds) scene.castIds = scene.castIds.filter(member => member !== id)

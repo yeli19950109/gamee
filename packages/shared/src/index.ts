@@ -1,3 +1,7 @@
+import type { DialogueBoxSettings, DialogueBoxStyle } from './dialogue-box'
+export type { DialogueBoxBackground, DialogueBoxSettings, DialogueBoxStyle } from './dialogue-box'
+export { resolveDialogueBoxStyle, validateDialogueBoxBackground } from './dialogue-box'
+
 export interface PortraitExpression { id: string; name: string; url: string }
 export interface Live2DMotion { group: string; index: number }
 export interface Live2DCatalog { motions: Live2DMotion[]; expressions: string[] }
@@ -179,6 +183,7 @@ export interface ProjectSummary {
 
 export interface Project extends ProjectSummary {
   synopsis: string
+  dialogueBox?: DialogueBoxSettings
   timeSettings?: TimeSettings
   worldview: string
   characters: Character[]
@@ -196,7 +201,7 @@ export interface Settings {
   hasApiKey: boolean
 }
 export type ItemKind = 'characters' | 'lore' | 'scenes'
-export type AIKind = 'character' | 'lore' | 'scene' | 'dialogue' | 'portrait' | 'background' | 'plot' | 'worldview'
+export type AIKind = 'character' | 'lore' | 'scene' | 'dialogue' | 'portrait' | 'background' | 'plot' | 'worldview' | 'dialogueBox'
 export interface AIRequest {
   kind: AIKind
   itemId?: string
@@ -216,6 +221,7 @@ export type StagePortrait = PortraitMedia & Pick<Character, 'id' | 'name' | 'loo
 
 export interface StagePreview {
   projectTitle: string
+  dialogueBoxStyle?: DialogueBoxStyle
   scene: Scene
   turn: Turn
   choices: Choice[]

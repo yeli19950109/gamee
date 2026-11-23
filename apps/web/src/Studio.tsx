@@ -29,7 +29,7 @@ const icons = { project: FileText, characters: UsersRound, lore: BookOpen, scene
 const pageTitles = { project: '剧本工坊', characters: '角色卡', lore: '世界书', scenes: '场景库' }
 const names = { project: '作品设定', characters: '角色卡', lore: '世界条目', scenes: '场景' }
 const aiNames: Record<AIKind, string> = {
-  plot: '剧情大纲', worldview: '世界观', character: '角色卡', lore: '世界条目', scene: '场景', dialogue: '对话', portrait: '立绘', background: '场景背景',
+  plot: '剧情大纲', worldview: '世界观', character: '角色卡', lore: '世界条目', scene: '场景', dialogue: '对话', dialogueBox: '对白框样式', portrait: '立绘', background: '场景背景',
 }
 const editExamples: Record<AIKind, string> = {
   worldview: '让这座城市的居民每逢雨夜都会失去一段记忆。补充这一规则对日常生活的影响。',
@@ -38,6 +38,7 @@ const editExamples: Record<AIKind, string> = {
   lore: '补充这座灯塔在雾天发出信号的规则，并把“雾笛”加到触发词。',
   scene: '把相遇地点改到闭站后的售票厅，保留两人交换信件的情节。',
   dialogue: '让她把关心藏在玩笑里，用两句短对白替换最后的独白。',
+  dialogueBox: '把对白框设计成一封旧信，用浅米色纸纹和深褐色字体，在边角加上邮票齿孔的 SVG 装饰。',
   portrait: '改成被晚风吹起的短发，保留原有的眼睛颜色和制服。',
   background: '把站台的午后阳光换成夜雨，在轨道上添一点信号灯的倒影。',
 }
