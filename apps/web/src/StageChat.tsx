@@ -24,15 +24,33 @@ export default function StageChat({project, onProject, onPreview, modelConnected
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
   const history = project.play?.directorChat ?? []
+  const layered = project.scenes.find(scene => scene.id === project.play?.sceneId)?.visualMode !== 'cg'
   useEffect(() => {
     const node = dialog.current!
     node.showModal()
-    return () => { active.current?.abort(); node.close(); onPreview(null) }
+    return () => {
+      const previous = active.current
+      active.current = null
+      previous?.abort()
+      node.close()
+      onPreview(null)
+    }
   }, [onPreview])
   useEffect(() => {
     const container = log.current
     if (container) container.scrollTop = container.scrollHeight
   }, [history.length, sending, steps.length, error])
+  function stop() {
+    const previous = active.current
+    if (!previous) return
+    active.current = null
+    previous.abort()
+    onPreview(null)
+    setSending('')
+    setSteps([])
+    setStatus('已停止请求。')
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault()
     const message = input.trim()
@@ -45,18 +63,21 @@ export default function StageChat({project, onProject, onPreview, modelConnected
     setSteps([])
     try {
       const result = await sendStageMessage(project.id, message, lineIndex, controller.signal, event => {
+        if (active.current !== controller) return
         setSteps(existing => [...existing, event.step])
         if (event.preview) onPreview(event.preview)
       })
+      if (active.current !== controller) return
       onProject(result.project)
       setInput('')
     } catch (cause) {
-      if (controller.signal.aborted) setStatus('已停止请求。')
-      else setError(cause instanceof Error ? cause.message : String(cause))
+      if (active.current === controller) setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
-      onPreview(null)
-      active.current = null
-      setSending('')
+      if (active.current === controller) {
+        active.current = null
+        onPreview(null)
+        setSending('')
+      }
     }
   }
   return <dialog className="director-chat" ref={dialog} aria-labelledby="director-name" onCancel={e => { e.preventDefault(); onClose() }}>
@@ -78,7 +99,7 @@ export default function StageChat({project, onProject, onPreview, modelConnected
       {status && <p role="status" className="director-intro">{status}</p>}
     </div>
     <form className="director-composer" onSubmit={submit}>
-      <textarea aria-label="给舞台 AI 的消息" placeholder="例如：把时间改到晚上九点，让她轻声提到灯塔。" rows={3} value={input} readOnly={!!sending}
+      <textarea aria-label="给舞台 AI 的消息" placeholder={layered ? '例如：让说话的人走到中间，放大一点并站到前层。' : '例如：把时间改到晚上九点，让她轻声提到灯塔。'} rows={3} value={input} readOnly={!!sending}
         onChange={e => setInput(e.target.value)} onKeyDown={e => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
             e.preventDefault()
@@ -86,8 +107,8 @@ export default function StageChat({project, onProject, onPreview, modelConnected
           }
         }}/>
       <div>{!modelConnected && <span>需要支持工具调用的模型</span>}
-        {sending ? <button type="button" onClick={() => active.current?.abort()}><Square size={13}/>停止</button>
-        : modelConnected ? <button disabled={!input.trim()}><Send size={14}/>发送</button>
+        {sending ? <button key="stop" type="button" onClick={event => { event.preventDefault(); stop() }}><Square size={13}/>停止</button>
+        : modelConnected ? <button key="send" type="submit" disabled={!input.trim()}><Send size={14}/>发送</button>
         : <button type="button" onClick={onOpenSettings}><Settings2 size={15}/>连接模型</button>}
       </div>
     </form>

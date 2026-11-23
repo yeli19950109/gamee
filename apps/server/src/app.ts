@@ -11,11 +11,12 @@ import { advance, redraw, setGameTime, startPlay } from './play'
 import { aiBody, itemBody, itemParams, settingsBody } from './schema'
 import { publicSettings, readSettings, saveSettings } from './settings'
 import { serveWeb } from './static'
-import { stageChat } from './stage-chat'
+import { createStageChats } from './stage-chat'
 import type { StudioStore } from './store'
 
 export function createApp(store: StudioStore) {
   const settings = () => readSettings(store.db)
+  const chats = createStageChats(store)
 
   return new Elysia()
     .onError(({ error, set, code }) => {
@@ -84,8 +85,9 @@ export function createApp(store: StudioStore) {
       const instruction = body.instruction.trim()
       if (!instruction) throw new HttpError(400, '请输入对话内容')
       server?.timeout(request, 0)
-      return stageChat(store, params.id, instruction, body.lineIndex ?? 0, settings(), request.signal)
-    }, { body: t.Object({ instruction: t.String(), lineIndex: t.Optional(t.Integer({ minimum: 0 })) }) })
+      return chats.start(params.id, instruction, body.lineIndex ?? 0, settings(), request.signal, body.requestId)
+    }, { body: t.Object({ instruction: t.String(), lineIndex: t.Optional(t.Integer({ minimum: 0 })), requestId: t.Optional(t.String({ minLength: 1 })) }) })
+    .post('/api/projects/:id/play/chat/:requestId/cancel', ({ params }) => chats.cancel(params.id, params.requestId))
     .post('/api/projects/:id/import', ({ params, body }) =>
       store.edit(params.id, project => importFile(project, body.file)), { body: t.Object({ file: t.File() }) })
     .post('/api/projects/:id/image', ({ params, body }) =>

@@ -1,9 +1,40 @@
 import type { AgentResult, StageChatEvent } from '@galgame/shared'
 import { runAuthorAgent } from './author-agent'
+import { HttpError } from './errors'
 import type { ServerSettings } from './settings'
 import type { StudioStore } from './store'
 
-export function stageChat(store: StudioStore, id: string, instruction: string, lineIndex: number, settings: ServerSettings, signal: AbortSignal) {
+export function createStageChats(store: StudioStore) {
+  const active = new Map<string, AbortController>()
+  const stoppedBeforeStart = new Set<string>()
+  const keyFor = (projectId: string, requestId: string) => JSON.stringify([projectId, requestId])
+
+  function cancel(projectId: string, requestId: string) {
+    const key = keyFor(projectId, requestId)
+    const job = active.get(key)
+    if (job) job.abort(new Error('舞台对话已停止'))
+    else if (!stoppedBeforeStart.has(key)) {
+      // A quick stop can overtake the original POST on a different connection.
+      stoppedBeforeStart.add(key)
+      setTimeout(() => stoppedBeforeStart.delete(key), 30_000).unref()
+    }
+    return { cancelled: !!job }
+  }
+
+  function start(id: string, instruction: string, lineIndex: number, settings: ServerSettings, signal: AbortSignal, requestId?: string) {
+    if (!requestId) return stageChat(store, id, instruction, lineIndex, settings, signal)
+    const key = keyFor(id, requestId)
+    if (stoppedBeforeStart.delete(key)) throw new HttpError(409, '舞台对话已停止')
+    if (active.has(key)) throw new HttpError(409, '这条舞台请求正在处理')
+    const job = new AbortController()
+    active.set(key, job)
+    return stageChat(store, id, instruction, lineIndex, settings, AbortSignal.any([signal, job.signal]), () => active.delete(key))
+  }
+
+  return { start, cancel }
+}
+
+function stageChat(store: StudioStore, id: string, instruction: string, lineIndex: number, settings: ServerSettings, signal: AbortSignal, finished?: () => void) {
   const encoder = new TextEncoder()
   const streamAbort = new AbortController()
   const combined = AbortSignal.any([signal, streamAbort.signal])
@@ -28,6 +59,7 @@ export function stageChat(store: StudioStore, id: string, instruction: string, l
       void respond().catch(error => {
         send({ type: 'error', message: error instanceof Error ? error.message : '舞台对话未能完成' })
       }).finally(() => {
+        finished?.()
         if (!streamAbort.signal.aborted) controller.close()
       })
     },

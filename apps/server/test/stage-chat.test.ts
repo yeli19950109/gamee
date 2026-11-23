@@ -26,9 +26,9 @@ beforeEach(() => {
 })
 afterEach(() => { mock.restore(); store.db.close() })
 
-function chat(instruction: string, lineIndex = 1) {
+function chat(instruction: string, lineIndex = 1, requestId?: string) {
   return app.handle(new Request(`http://localhost/api/projects/${project.id}/play/chat`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ instruction, lineIndex }),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ instruction, lineIndex, requestId }),
   }))
 }
 function finish(content: string) {
@@ -284,4 +284,53 @@ test('the director patches initial and live blocking independently, with false a
   expect(output.at(-1)?.type).toBe('done')
   expect(output[0]).toMatchObject({ type: 'step', preview: { scene: { initialStaging: [{ characterId: 'director-actor', visible: false, x: 0, scale: 1.2 }] } } })
   expect(output[1]).toMatchObject({ type: 'step', preview: { turn: { dialogue: [{}, { performance: [{ characterId: 'director-actor', visible: true, x: 73, y: 0, zIndex: 0 }] }] } } })
+})
+
+function cancelChat(projectId: string, requestId: string) {
+  return app.handle(new Request(`http://localhost/api/projects/${projectId}/play/chat/${requestId}/cancel`, { method: 'POST' }))
+}
+
+test('explicitly stopping a request rolls back the preview even when its browser connection stays open', async () => {
+  const original = store.read(project.id)
+  const waiting = Promise.withResolvers<AbortSignal>(), finishLate = Promise.withResolvers<void>()
+  model(async (step, _messages, signal) => {
+    if (step === 1) return action('writeCurrentTurn', { location: '暂时退场' })
+    if (step === 2) {
+      waiting.resolve(signal!)
+      await finishLate.promise
+    }
+    return finish('模型依然发来了最终回复')
+  })
+  const reader = (await chat('退场', 1, 'current')).body!.getReader()
+  const preview = JSON.parse(new TextDecoder().decode((await reader.read()).value))
+  expect(preview.preview.turn.location).toBe('暂时退场')
+  const upstream = await waiting.promise
+  try {
+    expect(await (await cancelChat('other-project', 'current')).json()).toEqual({ cancelled: false })
+    expect(await (await cancelChat(project.id, 'unrelated')).json()).toEqual({ cancelled: false })
+    expect(upstream.aborted).toBe(false)
+    expect(await (await cancelChat(project.id, 'current')).json()).toEqual({ cancelled: true })
+    expect(upstream.aborted).toBe(true)
+  } finally { finishLate.resolve() }
+  let tail = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    tail += new TextDecoder().decode(value)
+  }
+  expect(tail).not.toContain('"type":"done"')
+  expect(store.read(project.id)).toEqual(original)
+
+  const confirmed = await events(await chat('重新提问', 1, 'next'))
+  expect(confirmed.at(-1)?.type).toBe('done')
+  expect(await (await cancelChat(project.id, 'next')).json()).toEqual({ cancelled: false })
+  expect(store.read(project.id).revision).toBe(1)
+})
+
+test('a stop that reaches the server before the chat prevents the pending job from starting', async () => {
+  const provider = model(() => finish('不应发出请求'))
+  await cancelChat(project.id, 'early')
+  expect((await chat('未开始的任务', 1, 'early')).status).toBe(409)
+  expect(provider).not.toHaveBeenCalled()
+  expect(store.read(project.id).revision).toBe(0)
 })
