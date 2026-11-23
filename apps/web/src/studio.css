@@ -132,3 +132,5 @@ dialog.model-settings::backdrop { background: #0c0b14bd; backdrop-filter: blur(4
 .agent-step strong { color: var(--edit-text); font-weight: 500; }
 .agent-step code, .agent-step small { font-size: 12px; }
 .agent-step small { flex: none; }
+
+.edit-time input { color-scheme: dark; }

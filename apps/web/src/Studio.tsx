@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, BookOpen, Clapperboard, FileText, Image as ImageIcon, Plus, Save, Sparkles, Trash2, Upload, UsersRound, X } from 'lucide-react'
-import type { AIKind, Character, ItemKind, LoreEntry, Project, Scene } from '@galgame/shared'
+import { DEFAULT_TIME_SETTINGS, getGameTime, type AIKind, type Character, type GamePhase, type ItemKind, type LoreEntry, type Project, type Scene } from '@galgame/shared'
 import { api } from './api'
 import './studio.css'
 
@@ -14,7 +14,7 @@ type Props = {
   onOpenModelSettings: () => void
 }
 type Draft =
-  | { kind: 'project'; item: Pick<Project, 'title' | 'synopsis' | 'worldview'> }
+  | { kind: 'project'; item: Pick<Project, 'title' | 'synopsis' | 'worldview'> & { startTime: string; minutesPerTurn: string } }
   | { kind: 'characters'; item: Character }
   | { kind: 'lore'; item: LoreEntry }
   | { kind: 'scenes'; item: Scene }
@@ -43,7 +43,13 @@ const createExamples: Record<ItemKind, string> = {
 const primaryAI = { project: 'plot', characters: 'character', lore: 'lore', scenes: 'scene' } as const
 
 function readDraft(project: Project, tab: StudioTab, id?: string): Draft | null {
-  if (tab === 'project') return { kind: tab, item: { title: project.title, synopsis: project.synopsis, worldview: project.worldview } }
+  if (tab === 'project') {
+    const settings = project.timeSettings ?? DEFAULT_TIME_SETTINGS
+    return { kind: tab, item: {
+      title: project.title, synopsis: project.synopsis, worldview: project.worldview,
+      startTime: getGameTime(settings.startMinutes).clock, minutesPerTurn: String(settings.minutesPerTurn),
+    } }
+  }
   if (tab === 'characters') {
     const item = project.characters.find(entry => entry.id === id) ?? project.characters[0]
     return item ? { kind: tab, item } : null
@@ -83,20 +89,25 @@ function AIButton({ label, onClick }: { label: string; onClick: () => void }) {
   return <button type="button" className="edit-btn ai" onClick={onClick}><Sparkles size={14} />{label}</button>
 }
 
-function ArtFields({ label, url, prompt, onUrl, onPrompt, onAI, onGenerate, onUpload }: {
+type UploadArt = (file: File, applyUrl: (url: string) => void) => void
+
+function ArtFields({ label, url, prompt, onUrl, onPrompt, onAI, onGenerate, onUpload, selector, variant = false, defaultUrl }: {
   label: string; url: string; prompt: string; onUrl: (value: string) => void; onPrompt: (value: string) => void
-  onAI: () => void; onGenerate: () => void; onUpload: (file: File) => void
+  onAI: () => void; onGenerate: () => void; onUpload: UploadArt
+  selector?: ReactNode; variant?: boolean; defaultUrl?: string
 }) {
   const input = useRef<HTMLInputElement>(null)
   const isFile = url.startsWith('data:')
+  const preview = url || defaultUrl
   const load = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
     event.target.value = ''
-    if (file) onUpload(file)
+    if (file) onUpload(file, onUrl)
   }
   return <Subsection title={label}>
+    {selector}
     <div className="art-editor">
-      {url ? <img className="edit-art-preview" src={url} alt={label} /> : <div className="edit-art-preview edit-art-empty"><ImageIcon size={24} /></div>}
+      {preview ? <img className="edit-art-preview" src={preview} alt={label} /> : <div className="edit-art-preview edit-art-empty"><ImageIcon size={24} /></div>}
       <div className="art-editor-content">
         {isFile ? <span className="edit-hint">已嵌入本地图片</span> : <Field label="图片地址" value={url} onChange={onUrl} placeholder="https://…" />}
         <div className="art-editor-tools"><input hidden type="file" ref={input} accept="image/*" onChange={load} />
@@ -105,11 +116,14 @@ function ArtFields({ label, url, prompt, onUrl, onPrompt, onAI, onGenerate, onUp
         </div>
       </div>
     </div>
-    <Field label="画面提示词" value={prompt} onChange={onPrompt} rows={3} />
-    <div className="art-editor-tools">
-      <AIButton label={'AI 设计' + label} onClick={onAI} />
-      <button className="edit-btn" type="button" onClick={onGenerate} disabled={!prompt.trim()}><ImageIcon size={14} />调用生图接口</button>
-    </div>
+    {variant && !url && <span className="edit-hint">此时段使用默认背景。</span>}
+    {!variant && <>
+      <Field label="画面提示词" value={prompt} onChange={onPrompt} rows={3} />
+      <div className="art-editor-tools">
+        <AIButton label={'AI 设计' + label} onClick={onAI} />
+        <button className="edit-btn" type="button" onClick={onGenerate} disabled={!prompt.trim()}><ImageIcon size={14} />调用生图接口</button>
+      </div>
+    </>}
   </Subsection>
 }
 
@@ -127,7 +141,7 @@ function CharacterFields({ item, set, extra }: { item: Character; set: (item: Ch
   </div>
 }
 
-type ArtActions = { onAI: () => void; onGenerate: () => void; onUpload: (file: File) => void }
+type ArtActions = { onAI: () => void; onGenerate: () => void; onUpload: UploadArt }
 
 function LoreFields({ item, set }: { item: LoreEntry; set: (item: LoreEntry) => void }) {
   // Keep the separator visible while typing the next keyword.
@@ -144,6 +158,15 @@ function LoreFields({ item, set }: { item: LoreEntry; set: (item: LoreEntry) => 
 }
 
 function SceneFields({ item, set, project, onDialogueAI, extra }: { item: Scene; set: (item: Scene) => void; project: Project; onDialogueAI: () => void; extra: ArtActions }) {
+  const [phase, setPhase] = useState<'default' | GamePhase>('default')
+  const background = phase === 'default' ? item.backgroundUrl : item.phaseBackgrounds?.[phase] ?? ''
+  function updateBackground(url: string) {
+    if (phase === 'default') return set({ ...item, backgroundUrl: url })
+    const variants = { ...item.phaseBackgrounds }
+    if (url) variants[phase] = url
+    else delete variants[phase]
+    set({ ...item, phaseBackgrounds: Object.keys(variants).length ? variants : undefined })
+  }
   const line = (index: number, field: 'speaker' | 'text', value: string) => set({ ...item, dialogue: item.dialogue.map((entry, i) => i === index ? { ...entry, [field]: value } : entry) })
   const swap = (index: number, offset: number) => {
     const dialogue = [...item.dialogue]
@@ -187,7 +210,13 @@ function SceneFields({ item, set, project, onDialogueAI, extra }: { item: Scene;
       </div>)}
       <div><button type="button" className="edit-btn" onClick={() => set({ ...item, choices: [...item.choices, { text: '' }] })}><Plus size={14} />添加选项</button></div>
     </Subsection>
-    <ArtFields label="场景背景" url={item.backgroundUrl} prompt={item.backgroundPrompt} onUrl={backgroundUrl => set({ ...item, backgroundUrl })} onPrompt={backgroundPrompt => set({ ...item, backgroundPrompt })} {...extra} />
+    <ArtFields label="场景背景" url={background} variant={phase !== 'default'} defaultUrl={item.backgroundUrl}
+      selector={<label className="edit-field"><span>背景时段</span>
+        <select value={phase} onChange={event => setPhase(event.target.value as typeof phase)}>
+          <option value="default">默认背景</option><option value="dawn">清晨</option><option value="day">白昼</option>
+          <option value="dusk">黄昏</option><option value="night">夜晚</option>
+        </select></label>}
+      prompt={item.backgroundPrompt} onUrl={updateBackground} onPrompt={backgroundPrompt => set({ ...item, backgroundPrompt })} {...extra} />
   </div>
 }
 
@@ -239,7 +268,17 @@ export default function Studio({ project, onProject, initialItemId, initialTab: 
     if (!itemName(draft).trim()) throw new Error('请填写名称后再保存')
     if (draft.kind === 'scenes' && draft.item.choices.some(choice => !choice.text.trim())) throw new Error('请填写每个分支选项的行动文字')
     if (draft.kind === 'project') {
-      const changes: Partial<typeof draft.item> = {}
+      const { startTime, minutesPerTurn } = draft.item
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(startTime)) throw new Error('请选择有效的开场时间')
+      const [hours, minutes] = startTime.split(':').map(Number)
+      const startMinutes = hours * 60 + minutes
+      const step = Number(minutesPerTurn)
+      if (!minutesPerTurn.trim() || !Number.isSafeInteger(step) || step < 0) throw new Error('每次行动的推进分钟数须为非负整数')
+      const current = project.timeSettings ?? DEFAULT_TIME_SETTINGS
+      const changes: Partial<Pick<Project, 'title' | 'worldview' | 'synopsis' | 'timeSettings'>> = {}
+      if (startMinutes !== current.startMinutes || step !== current.minutesPerTurn) {
+        changes.timeSettings = { startMinutes, minutesPerTurn: step }
+      }
       for (const field of ['title', 'synopsis', 'worldview'] as const) {
         if (draft.item[field] !== project[field]) changes[field] = draft.item[field]
       }
@@ -274,7 +313,7 @@ export default function Studio({ project, onProject, initialItemId, initialTab: 
       setNotice('图片已保存')
     })
   }
-  function uploadArt(file: File) {
+  function uploadArt(file: File, applyUrl: (url: string) => void) {
     void run('正在读取图片…', async () => {
       const url = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader()
@@ -282,8 +321,7 @@ export default function Studio({ project, onProject, initialItemId, initialTab: 
         reader.onerror = () => reject(new Error('无法读取所选图片'))
         reader.readAsDataURL(file)
       })
-      if (draft?.kind === 'characters') change({ ...draft, item: { ...draft.item, portraitUrl: url } })
-      if (draft?.kind === 'scenes') change({ ...draft, item: { ...draft.item, backgroundUrl: url } })
+      applyUrl(url)
     })
   }
   function remove() {
@@ -356,6 +394,19 @@ export default function Studio({ project, onProject, initialItemId, initialTab: 
                 onChange={worldview => change({ ...draft, item: { ...draft.item, worldview } })} />
               <Field label="剧情大纲" rows={7} value={draft.item.synopsis} action={<AIButton label="让 AI 修改剧情大纲" onClick={() => showAI('plot')} />}
                 onChange={synopsis => change({ ...draft, item: { ...draft.item, synopsis } })} />
+              <Subsection title="游戏时间">
+                <div className="edit-two edit-time">
+                  <label className="edit-field"><span>开场时间</span>
+                    <input type="time" required step={60} value={draft.item.startTime}
+                      onChange={event => change({ ...draft, item: { ...draft.item, startTime: event.target.value } })} />
+                  </label>
+                  <label className="edit-field"><span>每次行动推进（分钟）</span>
+                    <input type="number" required min={0} step={1} value={draft.item.minutesPerTurn}
+                      onChange={event => change({ ...draft, item: { ...draft.item, minutesPerTurn: event.target.value } })} />
+                  </label>
+                </div>
+                <span className="edit-hint">开场时间在重新开始时生效。每次行动推进 0 分钟时，可在舞台手动调时。</span>
+              </Subsection>
             </div>}
             {draft.kind === 'characters' && <CharacterFields item={draft.item} set={item => change({ ...draft, item })} extra={{ onAI: () => showAI('portrait'), onGenerate: () => renderImage('portrait'), onUpload: uploadArt }} />}
             {draft.kind === 'lore' && <LoreFields key={revision} item={draft.item} set={item => change({ ...draft, item })} />}

@@ -1,17 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AudioLines, BookOpen, BookOpenText, Check, ChevronDown, ChevronRight, ChevronsUpDown, CircleAlert, Clapperboard, FolderOpen, Images, LoaderCircle, Menu, MonitorPlay, PanelLeftClose, Plus, Settings2, Sparkles, UsersRound, Workflow, X } from 'lucide-react'
+import { BookOpen, BookOpenText, Check, ChevronDown, ChevronRight, ChevronsUpDown, CircleAlert, Clapperboard, FolderOpen, Images, LoaderCircle, Menu, MonitorPlay, PanelLeftClose, Plus, Settings2, Sparkles, UsersRound, Workflow, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Project, ProjectSummary, Settings as ModelSettings } from '@galgame/shared'
 import Studio from './Studio'
 import AgentStudio from './AgentStudio'
 import Settings from './Settings'
-import Player from './Player'
 import Dialog from './Dialog'
 import { api } from './api'
 
-type View = 'player' | 'project' | 'agent' | 'characters' | 'lore' | 'scenes'
+type View = 'project' | 'agent' | 'characters' | 'lore' | 'scenes'
 const links: { id: View; title: string; icon: LucideIcon }[] = [
-  { id: 'player', title: '剧情演绎', icon: MonitorPlay },
   { id: 'project', title: '剧本工坊', icon: Clapperboard },
   { id: 'agent', title: 'AI 多步创作', icon: Sparkles },
   { id: 'characters', title: '角色卡', icon: UsersRound },
@@ -19,12 +17,11 @@ const links: { id: View; title: string; icon: LucideIcon }[] = [
   { id: 'scenes', title: '场景库', icon: Images },
 ]
 
-export default function App() {
+export default function App({ projectId }: { projectId?: string }) {
   const [project, setProject] = useState<Project | null>(null)
   const activeId = useRef('')
   const [projects, setProjects] = useState<ProjectSummary[]>([])
-  const [view, setView] = useState<View>('player')
-  const [selectedItem, setSelectedItem] = useState<string>()
+  const [view, setView] = useState<View>('project')
   const [settings, setSettings] = useState<ModelSettings | null>(null)
   const [modal, setModal] = useState<'projects' | 'settings' | null>(null)
   const [title, setTitle] = useState('')
@@ -44,19 +41,21 @@ export default function App() {
     setError('')
     try {
       const [list, config] = await Promise.all([api<ProjectSummary[]>('/projects'), api<ModelSettings>('/settings')])
-      const selected = list.find(item => item.id === localStorage.getItem('luma-project')) || list[0]
+      const preferred = projectId || localStorage.getItem('luma-project')
+      const selected = list.find(item => item.id === preferred) || list[0]
       setProjects(list)
       setSettings(config)
       if (selected) {
         const doc = await api<Project>('/projects/' + selected.id)
         activeId.current = doc.id
+        localStorage.setItem('luma-project', doc.id)
+        window.history.replaceState(null, '', '/studio/' + encodeURIComponent(doc.id))
         applyProject(doc)
       }
     } catch (err) { setError((err as Error).message) }
   }
   useEffect(() => { void load() }, [])
-  function showView(next: View, itemId?: string) {
-    setSelectedItem(itemId)
+  function showView(next: View) {
     setView(next)
     setMenu(false)
     window.scrollTo(0, 0)
@@ -64,8 +63,8 @@ export default function App() {
   function canLeave() {
     return !dirty || window.confirm('离开后会丢弃尚未保存的编辑，继续吗？')
   }
-  function navigate(next: View, itemId?: string) {
-    if (view === next || canLeave()) showView(next, itemId)
+  function navigate(next: View) {
+    if (view === next || canLeave()) showView(next)
   }
   async function switchProject(id?: string) {
     if (busy || !canLeave()) return
@@ -78,14 +77,14 @@ export default function App() {
       localStorage.setItem('luma-project', next.id)
       setModal(null)
       setTitle('')
-      showView(id ? 'player' : 'project')
+      window.history.replaceState(null, '', '/studio/' + encodeURIComponent(next.id))
+      showView('project')
     } catch (err) { setError((err as Error).message) }
     finally { setBusy(false) }
   }
   const renderLink = (link: typeof links[number]) => <button key={link.id} onClick={() => navigate(link.id)}
     className={'nav-link ' + (view === link.id ? 'selected' : '')} aria-current={view === link.id ? 'page' : undefined}>
     <link.icon size={18} strokeWidth={1.75}/><span>{link.title}</span>
-    {link.id === 'player' && view === link.id && <AudioLines size={15} className="nav-tail"/>}
     {link.id === 'agent' && agentRunning && <LoaderCircle size={14} className="nav-tail spin" aria-label="正在创作"/>}
   </button>
 
@@ -101,9 +100,9 @@ export default function App() {
       </button>
       <nav aria-label="主导航">
         <div className="nav-label">工作空间</div>
-        {links.slice(0, 3).map(renderLink)}
+        {links.slice(0, 2).map(renderLink)}
         <div className="nav-label assets-label">素材管理</div>
-        {links.slice(3).map(renderLink)}
+        {links.slice(2).map(renderLink)}
       </nav>
       <div className="rail-bottom">
         <button className="nav-link settings-link" onClick={() => { setModal('settings'); setMenu(false) }}><Settings2 size={18}/>模型设置</button>
@@ -113,10 +112,12 @@ export default function App() {
     <div className="work-area">
       <header className="topbar">
         <button className="mobile-open icon-control" onClick={() => setMenu(true)} aria-label="展开导航"><Menu size={20}/></button>
-        <span className="crumb-workspace"><Workflow size={15}/>工作空间</span><ChevronRight size={12}/>
+        <span className="crumb-workspace"><Workflow size={15}/>创作工作台</span><ChevronRight size={12}/>
         <button className="crumb-project" disabled={agentRunning} onClick={() => setModal('projects')}>{project?.title || '作品'}<ChevronDown size={12}/></button>
         {agentRunning ? <button className="top-status agent-status" onClick={() => navigate('agent')}><LoaderCircle size={14} className="spin"/>AI 正在创作</button>
           : <span className="top-status"><span className={'status-led' + (dirty ? ' unsaved' : '')}/>{dirty ? '有未保存的编辑' : project ? '已同步至本地' : '正在连接'}</span>}
+        {project && !agentRunning && <a className="button primary launch-stage" href={'/play/' + encodeURIComponent(project.id)}
+          onClick={event => { if (!event.ctrlKey && !event.metaKey && !canLeave()) event.preventDefault() }}><MonitorPlay size={15}/>进入舞台</a>}
       </header>
       <main className="content">
         {error && !modal && <div className="notice" role="alert"><CircleAlert size={17}/>{error}<button onClick={project ? () => setError('') : load}>{project ? <X size={15}/> : '重试'}</button></div>}
@@ -126,11 +127,9 @@ export default function App() {
               onProject={next => { applyProject(next); setAgentRevision(revision => revision + 1) }}
               onRunningChange={setAgentRunning} onOpenModelSettings={() => setModal('settings')}/>
           </div>
-          {view === 'player' && <Player key={project.id} project={project} onProject={applyProject} model={settings}
-            openScenes={() => navigate('scenes')} openCharacters={id => navigate('characters', id)}/>}
-          {view !== 'agent' && view !== 'player' && <fieldset className="studio-controls" disabled={agentRunning}>
+          {view !== 'agent' && <fieldset className="studio-controls" disabled={agentRunning}>
             <Studio key={project.id + view + agentRevision} project={project} onProject={applyProject} onDirtyChange={setDirty}
-              initialTab={view} initialItemId={selectedItem} modelConnected={modelConnected} onOpenModelSettings={() => setModal('settings')}/>
+              initialTab={view} modelConnected={modelConnected} onOpenModelSettings={() => setModal('settings')}/>
           </fieldset>}
         </>
           : !error && <div className="empty-player"><LoaderCircle className="spin"/>正在打开工作空间…</div>}

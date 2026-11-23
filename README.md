@@ -11,9 +11,11 @@ bun install --frozen-lockfile
 bun run dev
 ```
 
-打开 [开发工作台](http://127.0.0.1:5173)。开发时 Vite 将 `/api` 请求代理到本机 3001 端口。首次试玩可使用默认的「本地演示」，选择「接过她手中的信」就会从站台进入值班室。
+首页会进入上次打开作品的独立舞台。也可直接进入管理端编辑作品。[游玩舞台](http://127.0.0.1:5173/) · [创作工作台](http://127.0.0.1:5173/studio)
 
-要用一个进程运行构建后的工作台，先退出开发服务，再运行以下命令并打开 [本地工作台](http://127.0.0.1:3001)。
+开发时 Vite 将 `/api` 请求代理到本机 3001 端口。首次试玩可使用默认的「本地演示」，选择「接过她手中的信」就会从站台进入值班室。
+
+要用一个进程运行构建后的工作台，先退出开发服务，再运行以下命令。构建版的舞台与工作台共用同一服务。[游玩舞台](http://127.0.0.1:3001/) · [创作工作台](http://127.0.0.1:3001/studio)
 
 ```sh
 bun run build
@@ -25,10 +27,20 @@ bun run start
 1. 点击顶部作品名，输入新作品的名称并点「创建」。进入「剧本工坊」，填写剧情大纲和全局世界观，再点「保存作品设定」。世界观适合记录整部作品通用的时代、地理和规则，AI 创作、选项重抽和自由续写都会参考它。
 2. 在「角色卡」中选择或新建角色，可编辑姓名、描述、性格、开场白、初始情境和对话示例，再点「保存角色卡」。在「世界书」中可编辑条目正文、触发词和启用状态，例如以「车票」触发一段有关末班车的传闻。
 3. 在「场景库」中依次创建「站台」和「值班室」。为各场景添加台词、背景和出场立绘，分别保存。
-4. 回到「站台」，在「分支选项」中添加「找站长问路」，将目标设为「值班室」并保存。打开「剧情演绎」，从「站台」开始试玩，选择这项行动即可检验场景跳转。
+4. 回到「站台」，在「分支选项」中添加「找站长问路」，将目标设为「值班室」并保存。点击「进入舞台」，从「站台」开始试玩，选择这项行动即可检验场景跳转。
 5. 接入模型后，将某个选项的目标设为「自由续写」，或在试玩时直接输入「把车票递给站长」。模型将结合剧情历史、角色设定和命中的世界书条目续写对白，并给出三个下一步行动。重抽只更换当前选项，选择行动才推进剧情。
 
 每个作品有一份自动保存的试玩进度。刷新页面或重启服务后可以继续。重新开始会从所选场景建立新的进度。本地演示的选项和回应来自作品内的素材与预设动作，自由生成内容需要连接语言模型。
+
+## 沉浸舞台、游戏时间和现场改写
+
+每部作品有独立的游玩地址 `/play/作品ID` 和创作地址 `/studio/作品ID`。在舞台上用左右方向键翻对白，「选择行动」可选择分支、重抽或输入自己的行动。「日记」可回看发生过的剧情。「舞台菜单」中可以重新开始，在支持的浏览器中还可切换全屏。
+
+游戏时钟默认从第 1 天 17:30 开始，每次行动推进 30 分钟，跨过午夜进入下一天。翻对白、看日记、询问 AI 和重抽选项均不耗时。「剧本工坊 → 游戏时间」可设置开场时间与每次行动的分钟数，设为 0 即可手动推进。点击舞台上的时钟，可直接更改当前回合的日期和时间，日记保留以前回合的时间。
+
+05:00 至 08:00 为清晨，08:00 至 17:00 为白昼，17:00 至 19:00 为黄昏，其余时间为夜晚。「场景库 → 场景背景 → 背景时段」支持分别上传图片或填写地址。舞台优先显示对应时段的专图，缺省时使用默认图并调整光照。AI 生成选项和续写时也能读取故事时间。
+
+点击「AI 对话」（快捷键 T），可以直接追问剧情，或输入「把时间改到晚上九点，只改我正在看的这一句，让澪提到灯塔」。对话使用当前对白、游戏时间和已有聊天作为上下文。工具执行期间，画面可预览新的时间、台词或素材；完成后才将修改与聊天记录一起保存。点击「停止」会撤回本次未保存的预览。重新开始一轮游玩会同时重置进度、日记和本次对话。
 
 ## 接入语言模型
 
@@ -90,7 +102,11 @@ bun run start
 <details>
 <summary>《雾岛来信》的示例美术与生成提示词</summary>
 
-示例美术由内置 ImageGen 预先制作，随仓库分发，首次试玩可以直接加载。站台、值班室和海堤分别位于 [platform.webp](apps/web/public/art/platform.webp)、[archive.webp](apps/web/public/art/archive.webp) 和 [coast.webp](apps/web/public/art/coast.webp)。[星野澪的头像](apps/web/public/art/mio.webp) 裁自站台画面。三个原始生成提示词如下。
+示例美术由内置 ImageGen 预先制作，随仓库分发，首次试玩可以直接加载。站台、值班室和海堤分别位于 [platform.webp](apps/web/public/art/platform.webp)、[archive.webp](apps/web/public/art/archive.webp) 和 [coast.webp](apps/web/public/art/coast.webp)。[星野澪的头像](apps/web/public/art/mio.webp) 裁自站台画面。[车站夜景](apps/web/public/art/platform-night.webp) 以站台原画为参考，通过内置 ImageGen 重新布光。其编辑提示词为：
+
+> Edit only the time and lighting of this exact original visual novel CG to deep blue night, the same view a few hours later. Same wide panoramic framing, station, young woman, expression, clothes, envelope, perspective and drawing style. Replace the setting sun with a starry indigo sky and a slender waxing moon over the dark sea. Distant windows sparkle and amber platform lamps reflect in the wet track; soft cool moonlight keeps her face and hair readable. No text, no graphics, no borders.
+
+三个原始生成提示词如下。
 
 **站台**
 
