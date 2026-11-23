@@ -3,6 +3,7 @@ import { Buffer } from 'node:buffer'
 import { crc32 } from 'node:zlib'
 import type { Project } from '@galgame/shared'
 import { authorWithAI, generateChoices, generateNext } from '../src/ai'
+import { generateImage } from '../src/images'
 import { importFile } from '../src/imports'
 import type { ServerSettings } from '../src/settings'
 
@@ -119,3 +120,53 @@ test('play generation uses history, matching lore, previous draws and a free-for
     mock.mockRestore()
   }
 })
+
+test('sends bundled art as image bytes a remote rendering bridge can read', async () => {
+  const mock = spyOn(transport, 'fetch').mockImplementation(async (_url, init) => {
+    const { referenceUrl } = JSON.parse(String(init?.body))
+    const original = Bun.file(new URL('../../web/public/art/mio.webp', import.meta.url))
+    expect(referenceUrl).toBe('data:image/webp;base64,' + Buffer.from(await original.arrayBuffer()).toString('base64'))
+    return Response.json({ url: 'https://art.test/edited.webp' })
+  })
+  try {
+    await generateImage({ kind: 'portrait', prompt: '冬装', referenceUrl: '/art/mio.webp' }, { imageEndpoint: 'http://art.test/render' })
+    expect(mock).toHaveBeenCalledTimes(1)
+  } finally {
+    mock.mockRestore()
+  }
+})
+
+const nativeProviders = [
+  { provider: 'openai', model: 'ft:gpt-4o-mini:example' },
+  { provider: 'anthropic', model: 'claude-sonnet-4-6' },
+  { provider: 'google', model: 'gemini-2.5-flash' },
+] as const
+for (const config of nativeProviders) {
+  test(`validates choice count locally with a portable ${config.provider} output schema`, async () => {
+    const choices = ['打开车窗', '推开车门', '原地等待']
+    const project = { ...empty, play: { sceneId: 'station', choices: [], history: [] } }
+    const mock = spyOn(transport, 'fetch').mockImplementation(async (_url, init) => {
+      const body = JSON.parse(String(init?.body))
+      const schema = body.text?.format?.schema ?? body.output_config?.format?.schema ?? body.generationConfig?.responseSchema
+      expect(schema.properties.choices.items.type).toMatch(/^string$/i)
+      expect(JSON.stringify(schema)).not.toMatch(/minItems|maxItems|minLength/)
+      const text = JSON.stringify({ choices })
+      switch (config.provider) {
+        case 'openai': return Response.json({ created_at: 1, output: [{ type: 'message', role: 'assistant', id: 'turn',
+          content: [{ type: 'output_text', annotations: [], text }] }], usage: { input_tokens: 1, output_tokens: 1 } })
+        case 'anthropic': return Response.json({ type: 'message', content: [{ type: 'text', text }],
+          stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } })
+        case 'google': return Response.json({ candidates: [{ content: { role: 'model', parts: [{ text }] }, finishReason: 'STOP' }] })
+      }
+    })
+    try {
+      const native = { ...settings, ...config, apiKey: 'mock-key' }
+      expect(await generateChoices(project, native)).toEqual(choices.map(text => ({ text })))
+      choices.pop()
+      await expect(generateChoices(project, native)).rejects.toThrow()
+      expect(mock).toHaveBeenCalledTimes(2)
+    } finally {
+      mock.mockRestore()
+    }
+  })
+}

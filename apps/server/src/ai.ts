@@ -10,35 +10,39 @@ import { generateImage } from './images'
 import type { ServerSettings } from './settings'
 
 const system = '你是 GalGame 编剧和美术设定师。请用作者使用的语言创作，默认使用简体中文。延续当前角色的语言习惯、人物关系、世界观和已发生的事件。台词适合逐句显示在视觉小说的对话框。'
+// Keep content constraints local so strict model APIs can share the same wire schema.
+const requiredText = z.string().refine(value => value.trim().length > 0, '需要非空文本')
 const dialogue = z.array(z.object({
   speaker: z.string().describe('发言角色名，环境或心理描写用“旁白”'),
-  text: z.string().min(1),
-})).min(1)
+  text: requiredText,
+})).refine(lines => lines.length > 0, '需要至少一句对白').describe('至少一句对白或旁白')
 const characterFields = z.object({
-  name: z.string().min(1),
+  name: requiredText,
   description: z.string(),
   personality: z.string(),
   firstMessage: z.string(),
   portraitPrompt: z.string(),
 })
 const loreFields = z.object({
-  title: z.string().min(1),
+  title: requiredText,
   keys: z.array(z.string()).describe('该条目的触发关键词'),
-  content: z.string().min(1),
+  content: requiredText,
 })
 const sceneFields = z.object({
-  title: z.string().min(1),
+  title: requiredText,
   location: z.string(),
   summary: z.string(),
   backgroundPrompt: z.string(),
   portraitCharacterId: z.string().nullable().describe('已知的角色 ID，无立绘时用 null'),
   dialogue,
   choices: z.array(z.object({
-    text: z.string().min(1),
+    text: requiredText,
     targetSceneId: z.string().nullable().describe('指向已有场景的 ID，自由续写用 null'),
   })),
 })
-const playChoices = z.array(z.string().min(1)).length(3).describe('三个有实质区别的、玩家可以马上采取的行动')
+const playChoices = z.array(requiredText)
+  .refine(choices => choices.length === 3 && new Set(choices).size === 3, '需要三个不同的行动选项')
+  .describe('三个有实质区别的、玩家可以马上采取的行动')
 
 function languageModel(settings: ServerSettings) {
   const options = { apiKey: settings.apiKey || undefined, baseURL: settings.baseURL || undefined }
@@ -125,7 +129,7 @@ export async function authorWithAI(project: Project, request: AIRequest, setting
 
   switch (kind) {
     case 'plot': {
-      const { synopsis } = await generate(settings, z.object({ synopsis: z.string().min(1) }),
+      const { synopsis } = await generate(settings, z.object({ synopsis: requiredText }),
         prompt('创作或改写作品的剧情大纲，包括主要矛盾和发展方向。', project.synopsis))
       return { ...project, synopsis }
     }
@@ -166,7 +170,7 @@ export async function authorWithAI(project: Project, request: AIRequest, setting
     case 'portrait': {
       const character = target(project.characters, itemId)
       if (!character) throw new HttpError(400, '请选择要绘制立绘的角色')
-      const { artPrompt } = await generate(settings, z.object({ artPrompt: z.string().min(1) }),
+      const { artPrompt } = await generate(settings, z.object({ artPrompt: requiredText }),
         prompt('写出可直接用于角色立绘的绘图提示词，具体描述外观、姿势、表情和画风。', characterContext(character)))
       const portraitUrl = settings.imageEndpoint
         ? await generateImage({ kind, prompt: artPrompt, referenceUrl: character.portraitUrl || undefined }, settings)
@@ -176,7 +180,7 @@ export async function authorWithAI(project: Project, request: AIRequest, setting
     case 'background': {
       const scene = target(project.scenes, itemId)
       if (!scene) throw new HttpError(400, '请选择要绘制背景的场景')
-      const { artPrompt } = await generate(settings, z.object({ artPrompt: z.string().min(1) }),
+      const { artPrompt } = await generate(settings, z.object({ artPrompt: requiredText }),
         prompt('写出可直接用于视觉小说横幅背景图的绘图提示词，具体描述地点、构图、光线与氛围。', sceneContext(scene)))
       const backgroundUrl = settings.imageEndpoint
         ? await generateImage({ kind, prompt: artPrompt, referenceUrl: scene.backgroundUrl || undefined }, settings)
@@ -223,7 +227,7 @@ export async function generateNext(project: Project, input: string, settings: Se
   const context = playContext(project, input)
   const schema = z.object({
     sceneId: z.string().describe('可最贴切呈现新剧情的已有场景 ID'),
-    title: z.string().min(1), location: z.string(), dialogue, choices: playChoices,
+    title: requiredText, location: z.string(), dialogue, choices: playChoices,
   })
   const next = await generate(settings, schema,
     `让玩家的行动产生可见的后果，续写一段新剧情（2 至 5 句对白或旁白），并提供三个接下来的行动方向。\n${JSON.stringify(context)}`)

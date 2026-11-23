@@ -8,7 +8,7 @@ type Item = Character | LoreEntry | Scene
 function upsert<T extends Item>(items: T[], item: T) {
   const index = items.findIndex(entry => entry.id === item.id)
   if (index < 0) items.push(item)
-  else items[index] = { ...items[index], ...item }
+  else items[index] = item
 }
 
 export function putItem(project: Project, kind: ItemKind, id: string, item: Item) {

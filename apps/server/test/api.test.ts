@@ -89,3 +89,21 @@ test('invalid item data and missing projects return actionable HTTP errors', asy
   expect((await response.json()).error).toContain('格式')
   expect((await request('/projects/missing')).status).toBe(404)
 })
+
+test('replaying a saved scene uses the new dialogue and clears a removed portrait', async () => {
+  const projects = await read<{ id: string }[]>('/projects')
+  const path = '/projects/' + projects[0]!.id
+  const demo = await read<Project>(path)
+  const scene = { ...demo.scenes[0]!, portraitCharacterId: demo.characters[0]!.id }
+  const url = path + '/items/scenes/' + scene.id
+  await read<Project>(url, 'PUT', { item: scene })
+  const earlierRun = await read<Project>(path + '/play/start', 'POST', { sceneId: scene.id })
+  const { portraitCharacterId, ...rest } = scene
+  const updatedScene = { ...rest, dialogue: [{ speaker: '旁白', text: '重新打过的开场。' }] }
+  const saved = await read<Project>(url, 'PUT', { item: updatedScene })
+  expect(saved.scenes[0]).toEqual(updatedScene)
+  expect(saved.play?.history).toEqual(earlierRun.play?.history)
+  const restarted = await read<Project>(path + '/play/start', 'POST', { sceneId: scene.id })
+  expect(restarted.play?.history).toHaveLength(1)
+  expect(restarted.play?.history[0]?.dialogue).toEqual(updatedScene.dialogue)
+})
