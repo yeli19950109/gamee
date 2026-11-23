@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { getSceneCast, getSpeakingCharacterId, resolvePerformance, resolveStagePlacement, type Character, type Dialogue, type GamePhase, type Scene, type StagePortrait } from '@galgame/shared'
+import { getSceneCast, getSceneCg, getSpeakingCharacterId, resolvePerformance, resolveStagePlacement, type Character, type Dialogue, type GamePhase, type Scene, type StagePortrait } from '@galgame/shared'
 import Live2DPortrait from './Live2DPortrait'
 
 type Performance = ReturnType<typeof resolvePerformance>
@@ -70,8 +70,8 @@ type Props = {
 
 export default function StageArt({ scene, characters, previewCast, dialogue, lineIndex, performanceLines, cueKey, phase }: Props) {
   const cg = scene?.visualMode === 'cg'
-  const variant = cg ? scene?.phaseCgs?.[phase] : scene?.phaseBackgrounds?.[phase]
-  const image = variant || (cg ? scene?.cgUrl : scene?.backgroundUrl)
+  const variant = scene?.phaseBackgrounds?.[phase]
+  const image = cg ? getSceneCg(scene, phase) : variant || scene?.backgroundUrl
   const cast = previewCast ?? (scene ? getSceneCast(scene, characters) : [])
   const activeId = getSpeakingCharacterId(cast, dialogue, lineIndex)
   const actors = cg ? [] : scene?.castMode === 'speaking' ? cast.filter(actor => actor.id === activeId) : cast

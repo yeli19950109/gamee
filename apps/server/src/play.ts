@@ -57,7 +57,7 @@ export async function startPlay(project: Project, sceneId: string | undefined, s
   const scene = sceneId ? project.scenes.find(scene => scene.id === sceneId) : project.scenes[0]
   if (!scene) throw new HttpError(400, '请先创建或选择一个场景')
   const { startMinutes } = project.timeSettings ?? DEFAULT_TIME_SETTINGS
-  project.play = { sceneId: scene.id, choices: [], history: [turnFromScene(scene, '', startMinutes)] }
+  project.play = { sessionId: crypto.randomUUID(), sceneId: scene.id, choices: [], history: [turnFromScene(scene, '', startMinutes)] }
   project.play.choices = await initialChoices(project, scene, settings)
   return project
 }

@@ -156,6 +156,7 @@ test('rendering stage background edits only the displayed time variant without s
 })
 
 test('a concurrent project edit returns an error event and discards the whole director turn', async () => {
+  const originalPlay = store.read(project.id).project.play
   model(async n => {
     if (n === 1) return action('writeCurrentTurn', { title: '未保存的场景' })
     await store.edit(project.id, draft => ({ ...draft, title: '作者保存的标题' }))
@@ -165,7 +166,7 @@ test('a concurrent project edit returns an error event and discards the whole di
   expect(streamed.map(event => event.type)).toEqual(['step', 'error'])
   const saved = store.read(project.id).project
   expect(saved.title).toBe('作者保存的标题')
-  expect(saved.play).toEqual(project.play)
+  expect(saved.play).toEqual(originalPlay)
 })
 
 test('cancelling a live response signals the model and discards staged edits and chat messages', async () => {

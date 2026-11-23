@@ -5,6 +5,8 @@ import { restoreGameTime, type Project } from '@galgame/shared'
 import { HttpError } from './errors'
 import { withCardDetails } from './imports'
 import { upgradeDemoStage } from './demo-upgrade'
+import { recordStageCgs } from './cg-album'
+import { loadPhoneChats, phoneSession, projectDocument } from './phone-store'
 
 type ProjectRow = { document: string; revision: number }
 
@@ -24,6 +26,10 @@ export class StudioStore {
       CREATE TABLE IF NOT EXISTS live2d_assets (
         bundle TEXT NOT NULL, path TEXT NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (bundle, path)
       ) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS phone_threads (
+        project_id TEXT NOT NULL, session_id TEXT NOT NULL, character_id TEXT NOT NULL, messages TEXT NOT NULL,
+        PRIMARY KEY (project_id, session_id, character_id)
+      ) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY, document TEXT NOT NULL);
     `)
     if (!this.db.query('SELECT id FROM projects LIMIT 1').get()) this.insert(demo)
@@ -31,8 +37,8 @@ export class StudioStore {
 
   insert(project: Project) {
     this.db.query('INSERT INTO projects(id, document) VALUES (?, ?)')
-      .run(project.id, JSON.stringify(project))
-    return project
+      .run(project.id, projectDocument(project))
+    return loadPhoneChats(this.db, project)
   }
 
   read(id: string) {
@@ -43,20 +49,34 @@ export class StudioStore {
     const project = JSON.parse(row.document) as Project
     upgradeDemoStage(project, this.demo)
     restoreGameTime(project)
+    if (project.play && !project.play.seenCgs) recordStageCgs(project)
     project.worldview ??= ''
     project.characters = project.characters.map(withCardDetails)
-    return { project, revision: row.revision }
+    return { project: loadPhoneChats(this.db, project), revision: row.revision }
   }
 
   async edit(id: string, change: (project: Project) => Project | undefined | Promise<Project | undefined>) {
     const { project, revision } = this.read(id)
+    const previousSession = project.play && phoneSession(project.play)
+    const previousContacts = project.characters.map(character => character.id)
     const updated = await change(project)
     if (updated === undefined) return this.read(id).project
+    recordStageCgs(updated)
     updated.updatedAt = new Date().toISOString()
-    const result = this.db.query(`
-      UPDATE projects SET document = ?, revision = revision + 1 WHERE id = ? AND revision = ?
-    `).run(JSON.stringify(updated), id, revision)
-    if (!result.changes) throw new HttpError(409, '作品已在其他操作中更新，请重新打开作品后重试')
-    return updated
+    return this.db.transaction(() => {
+      const result = this.db.query(`
+        UPDATE projects SET document = ?, revision = revision + 1 WHERE id = ? AND revision = ?
+      `).run(projectDocument(updated), id, revision)
+      if (!result.changes) throw new HttpError(409, '作品已在其他操作中更新，请重新打开作品后重试')
+      if (previousSession !== (updated.play && phoneSession(updated.play))) {
+        this.db.query('DELETE FROM phone_threads WHERE project_id = ?').run(id)
+      } else {
+        const contacts = new Set(updated.characters.map(character => character.id))
+        for (const contact of previousContacts) {
+          if (!contacts.has(contact)) this.db.query('DELETE FROM phone_threads WHERE project_id = ? AND character_id = ?').run(id, contact)
+        }
+      }
+      return loadPhoneChats(this.db, updated)
+    })()
   }
 }

@@ -104,10 +104,35 @@ export interface StageMessage {
   text: string
 }
 
+export interface SeenCg {
+  sceneId: string
+  title: string
+  location: string
+  url: string
+  timeMinutes: number
+}
+
+export interface PhoneMessage {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+  timeMinutes: number
+  createdAt: string
+}
+
+export interface PhoneThreadResult {
+  characterId: string
+  messages: PhoneMessage[]
+  updatedAt: string
+}
+
 export interface PlayState {
+  sessionId?: string
+  phoneChats?: Record<string, PhoneMessage[]>
   sceneId: string
   history: Turn[]
   directorChat?: StageMessage[]
+  seenCgs?: SeenCg[]
   choices: Choice[]
 }
 
@@ -169,6 +194,7 @@ export type StageChatEvent =
   | { type: 'error'; message: string }
 
 export { parseLive2DCatalog } from './live2d-catalog'
+export { getSceneCg } from './scene-art'
 export { getDefaultStagePlacement, resolveStagePlacement } from './stage-placement'
 export { resolvePerformance, hasExpression, hasMotion } from './performance'
 export { getSceneCastIds, getSceneCast, getSpeakingCharacterId } from './cast'

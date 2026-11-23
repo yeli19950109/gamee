@@ -183,6 +183,7 @@ test('legacy saves fill missing timestamps from the last recorded turn before ap
   const path = '/projects/' + legacy.id
   const updated = await read<Project>(path, 'PATCH', { timeSettings: { startMinutes: 0, minutesPerTurn: 15 } })
   expect(updated.play?.history.map(turn => turn.timeMinutes)).toEqual([1050, 1080, 1800, 1830])
+  expect(updated.play?.seenCgs?.map(photo => photo.url)).toEqual(['/art/platform.webp'])
   const saved = await read<Project>(path)
   expect(saved.scenes[0]!.phaseCgs?.night).toBe('/art/platform-night.webp')
   expect(saved.scenes[0]!.visualMode).toBe('cg')
@@ -193,4 +194,27 @@ test('legacy saves fill missing timestamps from the last recorded turn before ap
   const scene = { ...saved.scenes[0]!, phaseBackgrounds: { dawn: '/sunrise.png', night: '/stars.png' } }
   await read(path + '/items/scenes/' + scene.id, 'PUT', { item: scene })
   expect((await read<Project>(path)).scenes[0]!.phaseBackgrounds).toEqual(scene.phaseBackgrounds)
+})
+
+test('the phone album keeps encountered CG variants, deduplicates revisits and resets with the playthrough', async () => {
+  const path = '/projects/kirishima-letters'
+  const album = (project: Project) => project.play!.seenCgs!.map(photo => photo.url)
+  const dusk = '/art/platform.webp'
+  const night = '/art/platform-night.webp'
+  const opening = await read<Project>(path)
+  expect(opening.play!.seenCgs).toEqual([{
+    sceneId: 'platform', title: '暮色中的站台', location: '雾岛车站 · 月台', url: dusk, timeMinutes: 1050,
+  }])
+  const late = await read<Project>(path + '/play/time', 'POST', { timeMinutes: 1290 })
+  expect(album(late)).toEqual([dusk, night])
+  const revisit = await read<Project>(path + '/play/advance', 'POST', { input: '问她在等什么人' })
+  expect(revisit.play!.sceneId).toBe('promise')
+  expect(album(revisit)).toEqual([dusk, night])
+  const layered = await read<Project>(path + '/play/advance', 'POST', { input: '一起拆开那封旧信' })
+  expect(layered.play!.sceneId).toBe('archive')
+  const previous = layered.scenes.find(scene => scene.id === 'platform')!
+  await read(path + '/items/scenes/platform', 'PUT', { item: { ...previous, cgUrl: '/new-day.webp' } })
+  expect(album(await read<Project>(path))).toEqual([dusk, night])
+  const restart = await read<Project>(path + '/play/start', 'POST', { sceneId: 'archive' })
+  expect(album(restart)).toEqual([])
 })

@@ -5,6 +5,7 @@ import { directUnscoredLine } from './auto-performance'
 import { runAuthorAgent } from './author-agent'
 import { HttpError } from './errors'
 import { importFile } from './imports'
+import { readPhoneThread, sendPhoneMessage } from './phone'
 import { importLive2D, readLive2DAsset } from './model-assets'
 import { deleteItem, putItem, renderArt } from './items'
 import { advance, redraw, setGameTime, startPlay } from './play'
@@ -81,6 +82,15 @@ export function createApp(store: StudioStore) {
       const project = await store.edit(params.id, project => directUnscoredLine(project, body, settings(), request.signal))
       return { updatedAt: project.updatedAt, play: project.play }
     }, { body: t.Object({ sceneId: t.String(), turnNumber: t.Integer({ minimum: 1 }), lineIndex: t.Integer({ minimum: 0 }) }) })
+    .get('/api/projects/:id/play/phone/:characterId', ({ params }) =>
+      readPhoneThread(store.read(params.id).project, params.characterId))
+    .post('/api/projects/:id/play/phone/:characterId', ({ params, body, request, server }) => {
+      server?.timeout(request, 0)
+      return sendPhoneMessage(store, params.id, params.characterId, body, settings(), request.signal)
+    }, { body: t.Object({
+      text: t.String(), sceneId: t.String(), turnNumber: t.Integer({ minimum: 1 }), lineIndex: t.Integer({ minimum: 0 }),
+      sessionId: t.Optional(t.String()),
+    }) })
     .post('/api/projects/:id/play/chat', ({ params, body, request, server }) => {
       const instruction = body.instruction.trim()
       if (!instruction) throw new HttpError(400, '请输入对话内容')
