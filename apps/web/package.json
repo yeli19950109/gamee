@@ -5,7 +5,10 @@
   "scripts": {"dev": "vite", "build": "vite build"},
   "dependencies": {
     "@galgame/shared": "workspace:*",
+    "@pixi/core": "^6.5.10",
+    "@pixi/utils": "^6.5.10",
     "lucide-react": "^0.577.0",
+    "pixi-live2d-display": "^0.4.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

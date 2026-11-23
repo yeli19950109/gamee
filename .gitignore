@@ -5,3 +5,4 @@ data/
 .env
 .env.local
 .DS_Store
+apps/web/public/live2d/live2dcubismcore.min.js
