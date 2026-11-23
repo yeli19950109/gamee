@@ -2,6 +2,12 @@
 
 在浏览器中创作和游玩 GalGame。React 工作台用于编排角色、场景、对话和分支，Bun + Elysia 后端将作品与试玩进度保存在本地 SQLite 中。首次启动会载入可直接试玩的《雾岛来信》。
 
+## 图文使用手册
+
+安装依赖后，在仓库根目录运行 `bun run docs:dev`，即可打开[本地图文手册](http://127.0.0.1:5174/)。手册使用 VitePress 的 `next` 版本编写，包含工作台、舞台、分支回溯、手机和模型设置的实机截图。也可以直接阅读[快速开始](docs/guide/getting-started.md)。
+
+运行 `bun run docs:build` 生成静态站点到 `docs/.vitepress/dist/`，再用 `bun run docs:preview` 在本机 4174 端口预览。
+
 ## 本地启动
 
 安装 Bun 1.4.5，然后在仓库根目录运行以下命令。SQLite 驱动随 Bun 提供。[Bun 安装指南](https://bun.sh/docs/installation)
