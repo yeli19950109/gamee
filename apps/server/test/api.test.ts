@@ -168,8 +168,12 @@ test('the game clock advances only on actions, crosses midnight, and preserves e
 test('legacy saves fill missing timestamps from the last recorded turn before applying new settings', async () => {
   const legacy = createDemoProject()
   delete legacy.timeSettings
-  delete legacy.scenes[0]!.phaseBackgrounds
-  delete legacy.scenes[2]!.phaseBackgrounds
+  for (const scene of legacy.scenes) {
+    delete scene.visualMode
+    delete scene.cgUrl
+    delete scene.phaseCgs
+  }
+  legacy.scenes[0]!.backgroundUrl = '/art/platform.webp'
   legacy.scenes[2]!.backgroundUrl = '/my-platform.png'
   const play = legacy.play!
   const opening = play.history[0]!
@@ -180,8 +184,10 @@ test('legacy saves fill missing timestamps from the last recorded turn before ap
   const updated = await read<Project>(path, 'PATCH', { timeSettings: { startMinutes: 0, minutesPerTurn: 15 } })
   expect(updated.play?.history.map(turn => turn.timeMinutes)).toEqual([1050, 1080, 1800, 1830])
   const saved = await read<Project>(path)
-  expect(saved.scenes[0]!.phaseBackgrounds?.night).toBe('/art/platform-night.webp')
-  expect(saved.scenes[2]!.phaseBackgrounds).toBeUndefined()
+  expect(saved.scenes[0]!.phaseCgs?.night).toBe('/art/platform-night.webp')
+  expect(saved.scenes[0]!.visualMode).toBe('cg')
+  expect(saved.scenes[2]!.cgUrl).toBeUndefined()
+  expect(saved.scenes[2]!.backgroundUrl).toBe('/my-platform.png')
   expect(getCurrentMinutes(saved)).toBe(1830)
   expect(getGameTime(saved.play!.history[0]!.timeMinutes!)).toMatchObject({ phase: 'dusk', clock: '17:30' })
   const scene = { ...saved.scenes[0]!, phaseBackgrounds: { dawn: '/sunrise.png', night: '/stars.png' } }

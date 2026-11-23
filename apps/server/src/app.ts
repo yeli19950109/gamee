@@ -4,6 +4,7 @@ import { authorWithAI } from './ai'
 import { runAuthorAgent } from './author-agent'
 import { HttpError } from './errors'
 import { importFile } from './imports'
+import { importLive2D, readLive2DAsset } from './model-assets'
 import { deleteItem, putItem, renderArt } from './items'
 import { advance, redraw, setGameTime, startPlay } from './play'
 import { aiBody, itemBody, itemParams, settingsBody } from './schema'
@@ -92,6 +93,9 @@ export function createApp(store: StudioStore) {
     .post('/api/projects/:id/play/choices', ({ params }) => store.edit(params.id, project => redraw(project, settings())))
     .post('/api/projects/:id/play/advance', ({ params, body }) =>
       store.edit(params.id, project => advance(project, body.input, settings())), { body: t.Object({ input: t.String() }) })
+    .post('/api/assets/live2d', ({ body }) => importLive2D(store.db, body.files, body.paths),
+      { body: t.Object({ files: t.Files(), paths: t.Array(t.String()) }) })
+    .get('/api/assets/live2d/:bundle/*', ({ params, request }) => readLive2DAsset(store.db, params.bundle, request.url))
     .get('/api/settings', () => publicSettings(settings()))
     .put('/api/settings', ({ body }) => saveSettings(store.db, body), { body: settingsBody })
     .get('/*', ({ request }) => serveWeb(request))

@@ -4,6 +4,7 @@ import { dirname } from 'node:path'
 import { restoreGameTime, type Project } from '@galgame/shared'
 import { HttpError } from './errors'
 import { withCardDetails } from './imports'
+import { upgradeDemoStage } from './demo-upgrade'
 
 type ProjectRow = { document: string; revision: number }
 
@@ -20,6 +21,9 @@ export class StudioStore {
         document TEXT NOT NULL,
         revision INTEGER NOT NULL DEFAULT 0
       );
+      CREATE TABLE IF NOT EXISTS live2d_assets (
+        bundle TEXT NOT NULL, path TEXT NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (bundle, path)
+      ) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY, document TEXT NOT NULL);
     `)
     if (!this.db.query('SELECT id FROM projects LIMIT 1').get()) this.insert(demo)
@@ -37,13 +41,7 @@ export class StudioStore {
     ).get(id)
     if (!row) throw new HttpError(404, '找不到这个作品')
     const project = JSON.parse(row.document) as Project
-    // Bring the original demo artwork forward when opening a pre-clock save.
-    if (!project.timeSettings && project.id === this.demo.id) {
-      for (const scene of project.scenes) {
-        const original = this.demo.scenes.find(s => s.id === scene.id && s.backgroundUrl === scene.backgroundUrl)
-        if (!scene.phaseBackgrounds && original?.phaseBackgrounds) scene.phaseBackgrounds = { ...original.phaseBackgrounds }
-      }
-    }
+    upgradeDemoStage(project, this.demo)
     restoreGameTime(project)
     project.worldview ??= ''
     project.characters = project.characters.map(withCardDetails)

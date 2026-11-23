@@ -1,4 +1,4 @@
-import { DEFAULT_TIME_SETTINGS, getNextMinutes, type Choice, type PlayState, type Project, type Scene, type Turn } from '@galgame/shared'
+import { DEFAULT_TIME_SETTINGS, getNextMinutes, getSceneCast, type Choice, type PlayState, type Project, type Scene, type Turn } from '@galgame/shared'
 import { generateChoices, generateNext } from './ai'
 import { HttpError } from './errors'
 import type { ServerSettings } from './settings'
@@ -29,12 +29,11 @@ function drawLocalChoices(project: Project, scene: Scene, previous: Choice[]) {
 }
 
 function localTurn(project: Project, scene: Scene, input: string, timeMinutes: number): Turn {
-  const character = project.characters.find(person => person.id === scene.portraitCharacterId)
-    ?? project.characters[0]
+  const character = getSceneCast(scene, project.characters)[0] ?? project.characters[0]
   const turn = turnFromScene(scene, input, timeMinutes)
   if (input === '环顾四周') turn.dialogue = [{ speaker: '旁白', text: scene.summary || scene.location || scene.title }]
   else if (input === '整理已知线索') turn.dialogue = [{ speaker: '手记', text: project.lore.find(entry => entry.enabled)?.content || project.synopsis || scene.title }]
-  else if (input === '试着搭话' && character?.firstMessage) turn.dialogue = [{ speaker: character.name, text: character.firstMessage }]
+  else if (input === '试着搭话' && character?.firstMessage) turn.dialogue = [{ speaker: character.name, characterId: character.id, text: character.firstMessage }]
   else {
     const beat = turn.dialogue[(project.play?.history.length ?? 0) % turn.dialogue.length]!
     turn.dialogue = [{ speaker: '我', text: input }, beat]

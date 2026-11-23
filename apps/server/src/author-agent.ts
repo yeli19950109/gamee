@@ -5,7 +5,7 @@ import { getCurrentMinutes, getGameTime, type AgentResult, type AgentStep, type 
 import { languageModel } from './ai'
 import { HttpError } from './errors'
 import { putItem, renderArt } from './items'
-import { generateImage } from './images'
+import { characterContext, sceneContext } from './asset-context'
 import { setGameTime } from './play'
 import type { ServerSettings } from './settings'
 import { editCurrentTurn, stageContext, stagePreview } from './stage-context'
@@ -31,11 +31,9 @@ function applyFields<T extends object>(original: T, fields: { [K in keyof T]?: T
 function inspect(project: Project) {
   return {
     id: project.id, title: project.title, worldview: project.worldview, synopsis: project.synopsis,
-    characters: project.characters.map(({ portraitUrl, source: _source, ...fields }) => ({ ...fields, hasPortrait: !!portraitUrl })),
+    characters: project.characters.map(characterContext),
     lore: project.lore.map(({ source: _source, ...fields }) => fields),
-    scenes: project.scenes.map(({ backgroundUrl, phaseBackgrounds, ...fields }) => ({
-      ...fields, hasBackground: !!backgroundUrl, backgroundPhases: Object.keys(phaseBackgrounds ?? {}),
-    })),
+    scenes: project.scenes.map(sceneContext),
   }
 }
 
@@ -76,7 +74,14 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
     return settings.provider === 'compatible' ? field.nullish() : field.nullable()
   }
   const id = editable(nonempty).describe('新建时为 null，修改时填写素材 ID')
-  const lines = editable(z.array(z.object({ speaker: text, text: nonempty })))
+  const lines = editable(z.array(z.object({ speaker: text, text: nonempty, characterId: editable(nonempty) })))
+  function resolveLines(value: z.infer<typeof lines>) {
+    return value?.map(({ characterId, speaker, text }) => {
+      if (!characterId) return { speaker, text }
+      existing(draft.characters, characterId)
+      return { speaker, text, characterId }
+    })
+  }
   const options = editable(z.array(z.object({ text: nonempty, targetSceneId: editable(nonempty).describe('指向已有场景的 ID，AI 自由续写用 null') })))
   function resolveChoices(choices: z.infer<typeof options>): Choice[] | undefined {
     return choices?.map(({ text, targetSceneId }) => {
@@ -96,6 +101,7 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
   const agent = new ToolLoopAgent({
     model,
     instructions: [
+      'visualMode=cg 使用整张事件图，layered 使用背景与独立立绘。castIds 按从左到右排列；castMode=together 为同时出场，speaking 只显示发言者。对白可用 characterId 绑定角色。',
       '你是视觉小说创作工作台的编剧助手。根据作者要求，亲自使用工具读取或编辑当前作品，并依据工具结果决定下一步。',
       stage
         ? '正在与试玩舞台上的作者多轮交谈。依据舞台资料可直接回答普通问题；需要额外资料时用 inspectProject，要求修改时实际调用工具。用 writeCurrentLine 改当前这句，writeCurrentTurn 调整这一回合，作者要求改剧本时用 writeScene。setStageTime 设置存档中的故事时间。'
@@ -128,6 +134,7 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
         description: '新建角色或修改角色卡指定字段，包括相遇情境、示例对白及立绘提示词。新建必须填写 name。',
         inputSchema: z.object({
           id, name: editable(nonempty), description: editable(text), personality: editable(text),
+          portraitType: editable(z.enum(['image', 'gif', 'live2d'])),
           firstMessage: editable(text), scenario: editable(text), dialogueExample: editable(text), portraitPrompt: editable(text),
         }),
         execute: ({ id, ...changes }) => execute('writeCharacter', () => {
@@ -151,21 +158,29 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
         description: '新建或修改场景、背景提示词、立绘角色、对白和分支。新建需 title，空字符串移除立绘，空数组清空对白或选项。',
         inputSchema: z.object({
           id, title: editable(nonempty), location: editable(text), summary: editable(text), backgroundPrompt: editable(text),
-          portraitCharacterId: editable(text),
+          portraitCharacterId: editable(text), castIds: editable(z.array(nonempty)),
+          visualMode: editable(z.enum(['cg', 'layered'])), castMode: editable(z.enum(['together', 'speaking'])),
           dialogue: lines, choices: options,
         }),
-        execute: ({ id, choices, ...changes }) => execute('writeScene', () => {
+        execute: ({ id, choices, dialogue, castIds, ...changes }) => execute('writeScene', () => {
           const before = existing(draft.scenes, id)
           if (changes.portraitCharacterId) existing(draft.characters, changes.portraitCharacterId)
           const scene = applyFields<Scene>(before ?? {
             id: crypto.randomUUID(), title: '', location: '', summary: '', backgroundUrl: '', backgroundPrompt: '', dialogue: [], choices: [],
           }, changes)
           if (changes.portraitCharacterId === '') delete scene.portraitCharacterId
+          if (castIds) {
+            for (const id of castIds) existing(draft.characters, id)
+            scene.castIds = [...new Set(castIds)]
+            scene.portraitCharacterId = scene.castIds[0]
+          }
+          const resolvedLines = resolveLines(dialogue)
+          if (resolvedLines) scene.dialogue = resolvedLines
           const resolved = resolveChoices(choices)
           if (resolved) scene.choices = resolved
           const receipt = save('scenes', '场景', before, scene)
           if (stage && scene.id === draft.play?.sceneId) {
-            const synced = editCurrentTurn(draft, { title: changes.title, location: changes.location, dialogue: changes.dialogue, choices: resolved })
+            const synced = editCurrentTurn(draft, { title: changes.title, location: changes.location, dialogue: resolvedLines, choices: resolved })
             if (synced && !receipt.changed) return { ...receipt, changed: true, label: '同步当前舞台内容' }
           }
           return receipt
@@ -175,14 +190,9 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
         description: '根据已保存的提示词实际生成或修改角色立绘、场景背景。',
         inputSchema: z.object({ kind: z.enum(['portrait', 'background']), id: nonempty }),
         execute: ({ kind, id }) => execute('renderImage', async () => {
-          const scene = stage && kind === 'background' && draft.play?.sceneId === id ? existing(draft.scenes, id) : undefined
-          const phase = getGameTime(getCurrentMinutes(draft)).phase
-          const referenceUrl = scene?.phaseBackgrounds?.[phase]
-          if (scene && referenceUrl) {
-            if (!scene.backgroundPrompt.trim()) throw new Error('请先填写背景提示词')
-            const url = await generateImage({ kind, prompt: scene.backgroundPrompt, referenceUrl }, settings, signal)
-            scene.phaseBackgrounds = { ...scene.phaseBackgrounds, [phase]: url }
-          } else await renderArt(draft, kind, id, settings, signal)
+          const phase = stage && kind === 'background' && id === draft.play?.sceneId
+            ? getGameTime(getCurrentMinutes(draft)).phase : undefined
+          await renderArt(draft, kind, id, settings, signal, phase)
           const label = kind === 'portrait' ? `生成「${existing(draft.characters, id)!.name}」立绘` : `生成「${existing(draft.scenes, id)!.title}」背景`
           return { id, label, changed: true }
         }),
@@ -190,14 +200,18 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
       ...(stage && {
         writeCurrentLine: tool({
           description: '只修改玩家眼前这一句对白的内容或说话人，保留本回合其他台词与原剧本。',
-          inputSchema: z.object({ speaker: editable(text), text: editable(nonempty) }),
-          execute: ({ speaker, text }) => execute('writeCurrentLine', () => {
+          inputSchema: z.object({ speaker: editable(text), text: editable(nonempty), characterId: editable(text).describe('指定发言角色 ID；空字符串解除绑定') }),
+          execute: ({ speaker, text, characterId }) => execute('writeCurrentLine', () => {
             const turn = draft.play!.history.at(-1)!
             const index = Math.min(stage.lineIndex, Math.max(0, turn.dialogue.length - 1))
             const dialogue = [...turn.dialogue]
             const content = text ?? dialogue[index]?.text
             if (!content) throw new Error('请填写这一句对白')
-            dialogue[index] = { text: content, speaker: speaker ?? dialogue[index]?.speaker ?? '旁白' }
+            const previous = dialogue[index]
+            const name = speaker ?? previous?.speaker ?? '旁白'
+            const member = characterId ?? (name === previous?.speaker ? previous.characterId : undefined)
+            if (member) existing(draft.characters, member)
+            dialogue[index] = member ? { text: content, speaker: name, characterId: member } : { text: content, speaker: name }
             const changed = editCurrentTurn(draft, { dialogue })
             return { id: turn.sceneId, label: `调整当前回合第 ${index + 1} 句对白`, changed }
           }),
@@ -205,8 +219,8 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
         writeCurrentTurn: tool({
           description: '仅更新当前试玩回合的标题、地点、对白和选项。sceneId 可切换画面使用的已有场景。保留剧本与历史回合。',
           inputSchema: z.object({ sceneId: editable(nonempty), title: editable(nonempty), location: editable(text), dialogue: lines, choices: options }),
-          execute: ({ choices, ...fields }) => execute('writeCurrentTurn', () => {
-            const changed = editCurrentTurn(draft, { ...fields, choices: resolveChoices(choices) })
+          execute: ({ choices, dialogue, ...fields }) => execute('writeCurrentTurn', () => {
+            const changed = editCurrentTurn(draft, { ...fields, dialogue: resolveLines(dialogue), choices: resolveChoices(choices) })
             return { id: draft.play!.sceneId, label: changed ? '调整当前舞台回合' : '保留当前舞台回合', changed }
           }),
         }),

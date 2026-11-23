@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
-import { getCurrentMinutes, getGameTime, type Choice, type Dialogue, type Project, type StagePreview } from '@galgame/shared'
+import { getCurrentMinutes, getGameTime, getSceneCast, getSpeakingCharacterId, type Choice, type Dialogue, type Project, type StagePreview } from '@galgame/shared'
+import { characterContext, sceneContext } from './asset-context'
 import { HttpError } from './errors'
 
 function currentStage(project: Project) {
@@ -12,9 +13,11 @@ function currentStage(project: Project) {
 
 export function stagePreview(project: Project): StagePreview {
   const { scene, turn, play } = currentStage(project)
-  const character = project.characters.find(person => person.id === scene.portraitCharacterId)
+  const cast = getSceneCast(scene, project.characters).map(({ id, name, portraitUrl, portraitType, gifUrl, live2dModelUrl }) =>
+    ({ id, name, portraitUrl, portraitType, gifUrl, live2dModelUrl }))
+  const character = cast[0]
   return {
-    projectTitle: project.title, scene: { ...scene }, turn: { ...turn }, choices: play.choices,
+    projectTitle: project.title, scene: { ...scene }, turn: { ...turn }, choices: play.choices, cast,
     portrait: character && { id: character.id, name: character.name, portraitUrl: character.portraitUrl },
   }
 }
@@ -23,12 +26,13 @@ export function stageContext(project: Project, index: number) {
   const { play, turn, scene } = currentStage(project)
   const lineIndex = Math.min(index, Math.max(0, turn.dialogue.length - 1))
   const currentMinutes = getCurrentMinutes(project)
-  const cast = project.characters.filter(person =>
-    person.id === scene.portraitCharacterId || turn.dialogue.some(line => line.speaker === person.name))
+  const cast = getSceneCast(scene, project.characters)
+  const offstageSpeakers = project.characters.filter(person => !cast.includes(person)
+    && turn.dialogue.some(line => line.characterId ? line.characterId === person.id : line.speaker === person.name))
   return {
     project: project.title, synopsis: project.synopsis, worldview: project.worldview,
-    scene: { id: scene.id, title: scene.title, summary: scene.summary, portraitCharacterId: scene.portraitCharacterId, backgroundPrompt: scene.backgroundPrompt },
-    cast: cast.map(({ portraitUrl: _url, source: _source, ...character }) => character),
+    scene: sceneContext(scene), cast: cast.map(characterContext), offstageSpeakers: offstageSpeakers.map(characterContext),
+    speakingCharacterId: getSpeakingCharacterId(cast, turn.dialogue, lineIndex),
     turnNumber: play.history.length, currentTurn: turn, choices: play.choices, lineIndex,
     currentLine: turn.dialogue[lineIndex], previousTurns: play.history.slice(0, -1),
     time: { ...getGameTime(currentMinutes), timeMinutes: currentMinutes },

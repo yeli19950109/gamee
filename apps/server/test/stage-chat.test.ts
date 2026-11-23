@@ -10,7 +10,11 @@ let app: ReturnType<typeof createApp>
 beforeEach(() => {
   project = createDemoProject()
   const play = project.play!
-  project.scenes.find(scene => scene.id === play.sceneId)!.portraitCharacterId = project.characters[0]!.id
+  const scene = project.scenes.find(scene => scene.id === play.sceneId)!
+  scene.visualMode = 'layered'
+  scene.castIds = ['director-actor']
+  project.characters.push({ ...project.characters[0]!, id: 'director-actor', name: '澪' })
+  scene.portraitCharacterId = scene.castIds[0]
   play.history.push({
     ...play.history[0]!, timeMinutes: 18 * 60, title: '临时站台', location: '雨廊',
     dialogue: [{ speaker: '我', text: '雨很大。' }, { speaker: '澪', text: '请把信给我。' }], input: '从小路绕行',
@@ -85,8 +89,9 @@ test('step events stream before commit; current-line edits, choices and clock pe
     const first = JSON.parse(new TextDecoder().decode((await reader.read()).value))
     expect(first).toMatchObject({ type: 'step', step: { tool: 'writeCurrentLine', changed: true },
       preview: { turn: { dialogue: [{ text: '雨很大。' }, { text: '请收下这枚车票。' }] } } })
-    expect(Object.keys(first.preview).sort()).toEqual(['choices', 'portrait', 'projectTitle', 'scene', 'turn'])
+    expect(Object.keys(first.preview).sort()).toEqual(['cast', 'choices', 'portrait', 'projectTitle', 'scene', 'turn'])
     expect(Object.keys(first.preview.portrait).sort()).toEqual(['id', 'name', 'portraitUrl'])
+    expect(first.preview.cast).toEqual([expect.objectContaining({ id: 'director-actor', name: '澪' })])
     expect(store.read(project.id).revision).toBe(0)
   } finally { release.resolve() }
   let rest = ''
@@ -180,4 +185,39 @@ test('cancelling a live response signals the model and discards staged edits and
   await stopped.promise
   expect(upstream.aborted).toBe(true)
   expect(store.read(project.id).revision).toBe(0)
+})
+
+test('the director can stage two actors, bind an aliased speaker and repaint only the visible CG variant', async () => {
+  const sceneId = project.play!.sceneId
+  const nightCg = 'data:image/png;base64,bl9jZw=='
+  await store.edit(project.id, draft => {
+    const scene = draft.scenes.find(scene => scene.id === sceneId)!
+    scene.cgUrl = 'https://art.test/base-cg.png'
+    scene.phaseCgs = { dusk: nightCg }
+    scene.phaseBackgrounds = { dusk: 'https://art.test/unchanged-layer.png' }
+    draft.characters.push({ ...draft.characters[0]!, id: 'outsider', name: '来客', gifUrl: 'data:image/gif;base64,Z2lm' })
+    return draft
+  })
+  let round = 0
+  spyOn(transport, 'fetch').mockImplementation(async (url, init) => {
+    const payload = String(init?.body)
+    if (String(url) === 'http://image.test/render') {
+      expect(JSON.parse(payload).referenceUrl).toBe(nightCg)
+      return Response.json({ url: 'https://art.test/cg.png' })
+    }
+    expect(payload).not.toMatch(/bl9jZw==|Z2lm|unchanged-layer/)
+    round++
+    if (round === 1) return action('writeScene', { id: sceneId, visualMode: 'cg', castIds: ['outsider', 'director-actor'], castMode: 'speaking' })
+    if (round === 2) return action('writeCurrentLine', { characterId: 'outsider', speaker: '戴帽子的旅人' })
+    if (round === 3) return action('inspectProject', {})
+    if (round === 4) return action('renderImage', { kind: 'background', id: sceneId })
+    return finish('已调整出场角色并重绘事件 CG。')
+  })
+  const result = await events(await chat('编排场景并重绘事件 CG'))
+  expect(result.at(-1)?.type).toBe('done')
+  const saved = store.read(project.id).project
+  const current = saved.scenes.find(scene => scene.id === sceneId)!
+  expect(current).toMatchObject({ visualMode: 'cg', castIds: ['outsider', 'director-actor'], castMode: 'speaking',
+    cgUrl: 'https://art.test/base-cg.png', phaseCgs: { dusk: 'https://art.test/cg.png' }, phaseBackgrounds: { dusk: 'https://art.test/unchanged-layer.png' } })
+  expect(saved.play!.history.at(-1)!.dialogue[1]).toMatchObject({ characterId: 'outsider', speaker: '戴帽子的旅人' })
 })

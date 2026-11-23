@@ -8,6 +8,9 @@ export interface Character {
   dialogueExample?: string
   portraitPrompt: string
   portraitUrl: string
+  portraitType?: 'image' | 'gif' | 'live2d'
+  gifUrl?: string
+  live2dModelUrl?: string
   source?: Record<string, unknown>
 }
 
@@ -21,6 +24,7 @@ export interface LoreEntry {
 }
 
 export interface Dialogue {
+  characterId?: string
   speaker: string
   text: string
 }
@@ -40,6 +44,11 @@ export interface Scene {
   backgroundPrompt: string
   backgroundUrl: string
   phaseBackgrounds?: Partial<Record<GamePhase, string>>
+  visualMode?: 'cg' | 'layered'
+  cgUrl?: string
+  phaseCgs?: Partial<Record<GamePhase, string>>
+  castIds?: string[]
+  castMode?: 'together' | 'speaking'
   portraitCharacterId?: string
   dialogue: Dialogue[]
   choices: Choice[]
@@ -112,12 +121,15 @@ export interface AgentResult {
   summary: string
   steps: AgentStep[]
 }
+export type StagePortrait = Pick<Character, 'id' | 'name' | 'portraitUrl' | 'portraitType' | 'gifUrl' | 'live2dModelUrl'>
+
 export interface StagePreview {
   projectTitle: string
   scene: Scene
   turn: Turn
   choices: Choice[]
   portrait?: Pick<Character, 'id' | 'name' | 'portraitUrl'>
+  cast?: StagePortrait[]
 }
 
 export type StageChatEvent =
@@ -125,5 +137,6 @@ export type StageChatEvent =
   | { type: 'done'; result: AgentResult }
   | { type: 'error'; message: string }
 
+export { getSceneCastIds, getSceneCast, getSpeakingCharacterId } from './cast'
 export { DEFAULT_TIME_SETTINGS, getGameTime, getCurrentMinutes, getNextMinutes, restoreGameTime } from './time'
 export { createDemoProject, createEmptyProject } from './seed'

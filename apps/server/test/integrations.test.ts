@@ -241,3 +241,39 @@ test('worldview authoring updates the setting independently of the plot and supp
     mock.mockRestore()
   }
 })
+
+test('a model scene revision preserves the ordered cast and CG assets when changing only dialogue', async () => {
+  const imported = await importFile(empty, jsonFile(card))
+  const actor = imported.characters[0]!
+  const scene = { id: 'arrival', title: '到站', location: '', summary: '', backgroundUrl: '', backgroundPrompt: '',
+    visualMode: 'cg' as const, cgUrl: 'data:image/png;base64,cGljdHVyZQ==', castMode: 'speaking' as const,
+    castIds: [actor.id], choices: [], dialogue: [{ speaker: actor.name, characterId: actor.id, text: '晚安。' }] }
+  const project = { ...imported, scenes: [scene] }
+  const line = { speaker: '卖票的人', characterId: actor.id, text: '明早见。' }
+  const mock = spyOn(transport, 'fetch').mockImplementation(async (_url, init) => {
+    const payload = String(init?.body)
+    expect(payload).not.toContain('cGljdHVyZQ==')
+    expect(payload).toContain(actor.id)
+    return chat({ dialogue: [line], portraitCharacterId: '', castIds: null, visualMode: null, castMode: null })
+  })
+  try {
+    const updated = await authorWithAI(project, { kind: 'scene', itemId: scene.id, instruction: '只修改台词' }, settings)
+    expect(updated.scenes[0]).toEqual({ ...scene, dialogue: [line] })
+  } finally { mock.mockRestore() }
+})
+
+test('drawing a still fallback retains an old GIF used as the active animated portrait', async () => {
+  const imported = await importFile(empty, jsonFile(card))
+  const actor = { ...imported.characters[0]!, portraitType: 'gif' as const, portraitUrl: 'data:image/gif;base64,R0lG' }
+  const project = { ...imported, characters: [actor] }
+  const imageEndpoint = 'http://art.test/generate'
+  const mock = spyOn(transport, 'fetch').mockImplementation(async (url, init) => {
+    if (String(url) === imageEndpoint) return Response.json({ url: 'https://art.test/still.webp' })
+    expect(String(init?.body)).not.toContain('R0lG')
+    return chat({ artPrompt: '夏季制服，银灰色双眼' })
+  })
+  try {
+    const updated = await authorWithAI(project, { kind: 'portrait', itemId: actor.id, instruction: '重绘备用立绘' }, { ...settings, imageEndpoint })
+    expect(updated.characters[0]).toMatchObject({ portraitType: 'gif', gifUrl: actor.portraitUrl, portraitUrl: 'https://art.test/still.webp' })
+  } finally { mock.mockRestore() }
+})
