@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { BatteryMedium, ChevronLeft, ChevronRight, Image as ImageIcon, LoaderCircle, MapPin, MessageCircle, Send, Signal, UserRound, UsersRound, X } from 'lucide-react'
-import { getCurrentMinutes, getGameTime, getSceneCg, type Character, type PhoneThreadResult, type Project } from '@galgame/shared'
+import { getCurrentMinutes, getGameTime, type Character, type PhoneThreadResult, type Project } from '@galgame/shared'
 import { api } from './api'
 import { PhoneCharacters, PhoneGallery } from './PhoneLibrary'
 import './phone.css'
@@ -64,8 +64,6 @@ export default function PlayerPhone({ open, project, lineIndex, modelConnected, 
   const messages = chats[characterId] ?? []
   const time = getGameTime(getCurrentMinutes(project))
   const turn = project.play?.history.at(-1)
-  const scene = project.scenes.find(item => item.id === project.play?.sceneId)
-  const wallpaper = scene?.visualMode === 'cg' ? getSceneCg(scene, time.phase) : scene?.phaseBackgrounds?.[time.phase] || scene?.backgroundUrl
   const home = screen === 'home'
 
   useEffect(() => {
@@ -162,7 +160,6 @@ export default function PlayerPhone({ open, project, lineIndex, modelConnected, 
       if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) onClose()
     }}>
     <div className="ph-screen" data-home={home}>
-      {home && <div className="ph-wallpaper" aria-hidden="true">{wallpaper && <img src={wallpaper} alt="" />}</div>}
       <div className="ph-status">
         <span className="ph-network-name">{home ? project.title : time.clock}</span>
         <i className="ph-earpiece" aria-hidden="true" />
