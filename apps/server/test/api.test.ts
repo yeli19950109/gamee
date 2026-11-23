@@ -1,0 +1,91 @@
+import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { createDemoProject, type Project, type Scene } from '@galgame/shared'
+import { createApp } from '../src/app'
+import { StudioStore } from '../src/store'
+
+let store: StudioStore
+let app: ReturnType<typeof createApp>
+
+beforeEach(() => {
+  store = new StudioStore(':memory:', createDemoProject())
+  app = createApp(store)
+})
+afterEach(() => store.db.close())
+
+function request(path: string, method = 'GET', body?: object) {
+  const data = body instanceof FormData ? body : body && JSON.stringify(body)
+  return app.handle(new Request('http://localhost/api' + path, {
+    method,
+    headers: typeof data === 'string' ? { 'Content-Type': 'application/json' } : undefined,
+    body: data,
+  }))
+}
+
+async function read<T>(path: string, method = 'GET', body?: object): Promise<T> {
+  const response = await request(path, method, body)
+  const result = await response.json()
+  expect(response.ok, JSON.stringify(result)).toBe(true)
+  return result as T
+}
+
+test('an authored branch and a free input persist through reopening the player', async () => {
+  const project = await read<Project>('/projects', 'POST', { title: '支线测试' })
+  const path = '/projects/' + project.id
+  const scene = (id: string, title: string): Scene => ({
+    id, title, location: '车站', summary: '', backgroundPrompt: '', backgroundUrl: '',
+    dialogue: [{ speaker: '旅人', text: title }], choices: [],
+  })
+  const a = scene('platform', '站台'), b = scene('train', '列车')
+  a.choices = [{ text: '登车', targetSceneId: b.id }]
+  await read(path + '/items/scenes/platform', 'PUT', { item: a })
+  await read(path + '/items/scenes/train', 'PUT', { item: b })
+  const start = await read<Project>(path + '/play/start', 'POST', { sceneId: a.id })
+  expect(start.play?.choices).toEqual(a.choices)
+  const arrival = await read<Project>(path + '/play/advance', 'POST', { input: '登车' })
+  expect(arrival.play?.history[1]).toMatchObject({ sceneId: b.id, dialogue: b.dialogue, input: '登车' })
+  const redraw = await read<Project>(path + '/play/choices', 'POST', {})
+  expect(redraw.play?.history).toEqual(arrival.play?.history)
+  expect(redraw.play?.choices).not.toEqual(arrival.play?.choices)
+  const next = await read<Project>(path + '/play/advance', 'POST', { input: '我靠窗坐了下来' })
+  expect(next.play?.history.at(-1)?.input).toBe('我靠窗坐了下来')
+  expect((await read<Project>(path)).play).toEqual(next.play)
+  const deleted = await read<Project>(path + '/items/scenes/train', 'DELETE')
+  expect(deleted.play).toBeNull()
+  expect(deleted.scenes.find(scene => scene.id === a.id)?.choices).toEqual([])
+})
+
+test('import accepts a multipart SillyTavern card and persists its embedded world book', async () => {
+  const { id } = await read<Project>('/projects', 'POST', { title: '资料库' })
+  const path = '/projects/' + id
+  const file = new FormData()
+  file.set('file', new File([JSON.stringify({
+    spec: 'chara_card_v2', data: {
+      name: '林檎', description: '钢琴师', first_mes: '听见了吗？',
+      character_book: { entries: [{ keys: ['钟楼'], content: '海边每夜响起的铃声。', enabled: true }] },
+    },
+  })], 'card.json', { type: 'application/json' }))
+  const imported = await read<Project>(path + '/import', 'POST', file)
+  expect(imported.characters.at(-1)?.name).toBe('林檎')
+  expect(imported.lore.at(-1)?.content).toBe('海边每夜响起的铃声。')
+  const bad = new FormData()
+  bad.set('file', new File(['{}'], 'invalid.json'))
+  expect((await request(path + '/import', 'POST', bad)).status).toBe(400)
+  expect((await read<Project>(path)).characters).toEqual(imported.characters)
+})
+
+test('model settings keep an omitted key on the same service and drop it on endpoint changes', async () => {
+  const config = { provider: 'compatible', model: 'local-model', baseURL: 'http://localhost:9999/v1', imageEndpoint: '' }
+  expect(await read('/settings', 'PUT', { ...config, apiKey: 'local-key' })).toEqual({ ...config, hasApiKey: true })
+  expect(await read('/settings', 'PUT', config)).toEqual({ ...config, hasApiKey: true })
+  expect(await read('/settings')).toEqual({ ...config, hasApiKey: true })
+  const moved = { ...config, baseURL: config.baseURL + '/different' }
+  expect(await read('/settings', 'PUT', moved)).toEqual({ ...moved, hasApiKey: false })
+})
+
+test('invalid item data and missing projects return actionable HTTP errors', async () => {
+  const { id } = await read<Project>('/projects', 'POST', { title: '验证' })
+  const response = await request('/projects/' + id + '/items/scenes/a', 'PUT', { item: { title: '缺少字段' } })
+  expect(response.status).toBe(400)
+  expect((await response.json()).error).toContain('格式')
+  expect((await request('/projects/missing')).status).toBe(404)
+})

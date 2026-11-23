@@ -1,0 +1,235 @@
+import { createAnthropic } from '@ai-sdk/anthropic'
+import { createGoogleGenerativeAI } from '@ai-sdk/google'
+import { createOpenAI } from '@ai-sdk/openai'
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
+import { generateText, Output } from 'ai'
+import { z } from 'zod'
+import type { AIRequest, Character, Choice, LoreEntry, Project, Scene, Turn } from '@galgame/shared'
+import { HttpError } from './errors'
+import { generateImage } from './images'
+import type { ServerSettings } from './settings'
+
+const system = '你是 GalGame 编剧和美术设定师。请用作者使用的语言创作，默认使用简体中文。延续当前角色的语言习惯、人物关系、世界观和已发生的事件。台词适合逐句显示在视觉小说的对话框。'
+const dialogue = z.array(z.object({
+  speaker: z.string().describe('发言角色名，环境或心理描写用“旁白”'),
+  text: z.string().min(1),
+})).min(1)
+const characterFields = z.object({
+  name: z.string().min(1),
+  description: z.string(),
+  personality: z.string(),
+  firstMessage: z.string(),
+  portraitPrompt: z.string(),
+})
+const loreFields = z.object({
+  title: z.string().min(1),
+  keys: z.array(z.string()).describe('该条目的触发关键词'),
+  content: z.string().min(1),
+})
+const sceneFields = z.object({
+  title: z.string().min(1),
+  location: z.string(),
+  summary: z.string(),
+  backgroundPrompt: z.string(),
+  portraitCharacterId: z.string().nullable().describe('已知的角色 ID，无立绘时用 null'),
+  dialogue,
+  choices: z.array(z.object({
+    text: z.string().min(1),
+    targetSceneId: z.string().nullable().describe('指向已有场景的 ID，自由续写用 null'),
+  })),
+})
+const playChoices = z.array(z.string().min(1)).length(3).describe('三个有实质区别的、玩家可以马上采取的行动')
+
+function languageModel(settings: ServerSettings) {
+  const options = { apiKey: settings.apiKey || undefined, baseURL: settings.baseURL || undefined }
+  switch (settings.provider) {
+    case 'openai': return createOpenAI(options)(settings.model)
+    case 'anthropic': return createAnthropic(options)(settings.model)
+    case 'google': return createGoogleGenerativeAI(options)(settings.model)
+    case 'compatible':
+      if (!settings.baseURL.trim()) throw new HttpError(400, '请在模型设置中填写兼容服务的 Base URL')
+      return createOpenAICompatible({ ...options, baseURL: settings.baseURL, name: 'compatible' })(settings.model)
+    case 'demo': throw new HttpError(400, '使用 AI 创作需要先在模型设置中连接语言模型')
+  }
+}
+
+async function generate<T>(settings: ServerSettings, schema: z.ZodType<T>, prompt: string): Promise<T> {
+  const model = languageModel(settings)
+  if (settings.provider === 'compatible') {
+    // Local chat-completions servers do not all implement response_format/json_schema.
+    const jsonSchema = JSON.stringify(z.toJSONSchema(schema))
+    const { text } = await generateText({
+      model,
+      system,
+      prompt: `${prompt}\n请仅返回符合此 JSON Schema 的 JSON 对象：\n${jsonSchema}`,
+    })
+    try {
+      return schema.parse(JSON.parse(text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')))
+    } catch {
+      throw new HttpError(502, '模型返回的 JSON 与所需格式不符，请重试或更换模型')
+    }
+  }
+  const { output } = await generateText({ model, system, prompt, output: Output.object({ schema }) })
+  return output
+}
+
+function characterContext(character: Character) {
+  const source = character.source?.data ?? character.source
+  const original = source && typeof source === 'object' ? source as Record<string, unknown> : {}
+  return {
+    id: character.id, name: character.name, description: character.description,
+    personality: character.personality, firstMessage: character.firstMessage, portraitPrompt: character.portraitPrompt,
+    scenario: original.scenario, dialogueExample: original.mes_example, alternateGreetings: original.alternate_greetings,
+  }
+}
+
+function sceneContext(scene: Scene) {
+  const { backgroundUrl: _art, ...context } = scene
+  return context
+}
+
+function bookContext(entry: LoreEntry) {
+  return { title: entry.title, keys: entry.keys, content: entry.content }
+}
+
+function authorContext(project: Project) {
+  return {
+    title: project.title,
+    synopsis: project.synopsis,
+    characters: project.characters.map(characterContext),
+    lore: project.lore.filter(entry => entry.enabled).map(bookContext),
+    scenes: project.scenes.map(sceneContext),
+  }
+}
+
+function replace<T extends { id: string }>(items: T[], value: T) {
+  if (!items.some(item => item.id === value.id)) return [...items, value]
+  return items.map(item => item.id === value.id ? value : item)
+}
+
+function target<T extends { id: string }>(items: T[], id?: string) {
+  if (!id) return undefined
+  const found = items.find(item => item.id === id)
+  if (!found) throw new HttpError(404, '找不到要修改的素材')
+  return found
+}
+
+export async function authorWithAI(project: Project, request: AIRequest, settings: ServerSettings): Promise<Project> {
+  const { kind, itemId, instruction } = request
+  const prompt = (task: string, current?: unknown) => [
+    `任务：${task}`,
+    `作品资料：${JSON.stringify(authorContext(project))}`,
+    current ? `编辑对象：${JSON.stringify(current)}。请保留作者未要求修改的内容。` : '',
+    `作者要求：${instruction}`,
+  ].filter(Boolean).join('\n')
+
+  switch (kind) {
+    case 'plot': {
+      const { synopsis } = await generate(settings, z.object({ synopsis: z.string().min(1) }),
+        prompt('创作或改写作品的剧情大纲，包括主要矛盾和发展方向。', project.synopsis))
+      return { ...project, synopsis }
+    }
+    case 'character': {
+      const current = target(project.characters, itemId)
+      const fields = await generate(settings, characterFields,
+        prompt('创作或修改一张角色卡。', current && characterContext(current)))
+      const character = { id: crypto.randomUUID(), portraitUrl: '', ...current, ...fields }
+      return { ...project, characters: replace(project.characters, character) }
+    }
+    case 'lore': {
+      const current = target(project.lore, itemId)
+      const fields = await generate(settings, loreFields,
+        prompt('创作或修改一个可用于后续故事创作的世界书条目。', current && bookContext(current)))
+      const entry = { id: crypto.randomUUID(), enabled: true, ...current, ...fields }
+      return { ...project, lore: replace(project.lore, entry) }
+    }
+    case 'scene': {
+      const current = target(project.scenes, itemId)
+      const fields = await generate(settings, sceneFields,
+        prompt('创作或编辑可直接游玩的场景，编写对话和分支行动。', current && sceneContext(current)))
+      const scene: Scene = {
+        id: crypto.randomUUID(), backgroundUrl: '', ...current, ...fields,
+        portraitCharacterId: project.characters.find(c => c.id === fields.portraitCharacterId)?.id,
+        choices: fields.choices.map(choice => ({
+          text: choice.text, targetSceneId: project.scenes.find(s => s.id === choice.targetSceneId)?.id,
+        })),
+      }
+      return { ...project, scenes: replace(project.scenes, scene) }
+    }
+    case 'dialogue': {
+      const scene = target(project.scenes, itemId)
+      if (!scene) throw new HttpError(400, '请选择要编写对话的场景')
+      const lines = await generate(settings, z.object({ dialogue }),
+        prompt('根据设定创作或改写这个场景的整段对白。', sceneContext(scene)))
+      return { ...project, scenes: replace(project.scenes, { ...scene, ...lines }) }
+    }
+    case 'portrait': {
+      const character = target(project.characters, itemId)
+      if (!character) throw new HttpError(400, '请选择要绘制立绘的角色')
+      const { artPrompt } = await generate(settings, z.object({ artPrompt: z.string().min(1) }),
+        prompt('写出可直接用于角色立绘的绘图提示词，具体描述外观、姿势、表情和画风。', characterContext(character)))
+      const portraitUrl = settings.imageEndpoint
+        ? await generateImage({ kind, prompt: artPrompt, referenceUrl: character.portraitUrl || undefined }, settings)
+        : character.portraitUrl
+      return { ...project, characters: replace(project.characters, { ...character, portraitPrompt: artPrompt, portraitUrl }) }
+    }
+    case 'background': {
+      const scene = target(project.scenes, itemId)
+      if (!scene) throw new HttpError(400, '请选择要绘制背景的场景')
+      const { artPrompt } = await generate(settings, z.object({ artPrompt: z.string().min(1) }),
+        prompt('写出可直接用于视觉小说横幅背景图的绘图提示词，具体描述地点、构图、光线与氛围。', sceneContext(scene)))
+      const backgroundUrl = settings.imageEndpoint
+        ? await generateImage({ kind, prompt: artPrompt, referenceUrl: scene.backgroundUrl || undefined }, settings)
+        : scene.backgroundUrl
+      return { ...project, scenes: replace(project.scenes, { ...scene, backgroundPrompt: artPrompt, backgroundUrl }) }
+    }
+  }
+}
+
+function playContext(project: Project, input: string) {
+  const play = project.play
+  if (!play) throw new HttpError(400, '请先开始试玩')
+  const current = project.scenes.find(scene => scene.id === play.sceneId)
+  const recent = [current?.title, current?.location, current?.summary, ...play.history.slice(-3).flatMap(turn =>
+    [turn.input, ...turn.dialogue.flatMap(line => [line.speaker, line.text])]), input].join('\n')
+  const lore = project.lore.filter(entry => {
+    if (!entry.enabled) return false
+    if (entry.source?.constant || !entry.keys.length) return true
+    const ignoreCase = !(entry.source?.case_sensitive ?? entry.source?.caseSensitive)
+    const haystack = ignoreCase ? recent.toLowerCase() : recent
+    return entry.keys.some(key => haystack.includes(ignoreCase ? key.toLowerCase() : key))
+  })
+  return {
+    title: project.title,
+    synopsis: project.synopsis,
+    characters: project.characters.map(characterContext),
+    lore: lore.map(bookContext),
+    locations: project.scenes.map(({ id, title, location, summary }) => ({ id, title, location, summary })),
+    currentScene: current && sceneContext(current),
+    history: play.history,
+    previousChoices: play.choices.map(choice => choice.text),
+    playerInput: input,
+  }
+}
+
+export async function generateChoices(project: Project, settings: ServerSettings): Promise<Choice[]> {
+  const context = playContext(project, '')
+  const { choices } = await generate(settings, z.object({ choices: playChoices }),
+    `基于当前故事提出三个全新的行动选项，避开刚出现的选项。先不要推进时间，也不要替玩家决定。\n${JSON.stringify(context)}`)
+  return choices.map(text => ({ text }))
+}
+
+export async function generateNext(project: Project, input: string, settings: ServerSettings): Promise<{ turn: Turn; choices: Choice[] }> {
+  const context = playContext(project, input)
+  const schema = z.object({
+    sceneId: z.string().describe('可最贴切呈现新剧情的已有场景 ID'),
+    title: z.string().min(1), location: z.string(), dialogue, choices: playChoices,
+  })
+  const next = await generate(settings, schema,
+    `让玩家的行动产生可见的后果，续写一段新剧情（2 至 5 句对白或旁白），并提供三个接下来的行动方向。\n${JSON.stringify(context)}`)
+  const sceneId = project.scenes.find(scene => scene.id === next.sceneId)?.id ?? project.play!.sceneId
+  return {
+    turn: { sceneId, title: next.title, location: next.location, dialogue: next.dialogue, input },
+    choices: next.choices.map(text => ({ text })),
+  }
+}

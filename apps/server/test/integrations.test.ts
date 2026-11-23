@@ -1,0 +1,121 @@
+import { expect, spyOn, test } from 'bun:test'
+import { Buffer } from 'node:buffer'
+import { crc32 } from 'node:zlib'
+import type { Project } from '@galgame/shared'
+import { authorWithAI, generateChoices, generateNext } from '../src/ai'
+import { importFile } from '../src/imports'
+import type { ServerSettings } from '../src/settings'
+
+const empty: Project = {
+  id: 'test', title: '候鸟', synopsis: '一座将要落雪的城市', updatedAt: '',
+  characters: [], lore: [], scenes: [], play: null,
+}
+const transport: { fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> } = globalThis
+const settings: ServerSettings = {
+  provider: 'compatible', model: 'local', baseURL: 'http://model.test/v1', apiKey: '', imageEndpoint: '',
+}
+const jsonFile = (object: unknown) => new File([JSON.stringify(object)], 'example.json')
+const card = {
+  name: '阿雪', description: '候车室里的朋友', personality: '直率',
+  first_mes: '你也在等末班车吗？', scenario: '北方小站', mes_example: '车就要来了。',
+}
+const bookEntry = { keys: ['北站'], content: '北站的候车室从不关灯。', enabled: true, extensions: { original: 1 } }
+
+test('imports V1 and V2 JSON, preserving details and embedded lore', async () => {
+  const plain = await importFile(empty, jsonFile(card))
+  expect(plain.characters[0]?.firstMessage).toBe(card.first_mes)
+  const original = { spec: 'chara_card_v2', data: { ...card, character_book: { entries: [bookEntry] } } }
+  const added = await importFile(plain, jsonFile(original))
+  expect(added.characters).toHaveLength(2)
+  expect(added.characters[1]?.id).not.toBe(plain.characters[0]?.id)
+  expect(added.characters[1]?.source).toEqual(original)
+  expect(added.lore[0]).toMatchObject({ title: '北站', keys: ['北站'], source: bookEntry })
+})
+
+test('imports UID-indexed SillyTavern world books including disabled entries', async () => {
+  const entry = { uid: 3, comment: '雪线', key: ['雪线'], content: '冬季关闭', disable: true }
+  const project = await importFile(empty, jsonFile({ entries: { '3': entry } }))
+  expect(project.lore[0]).toMatchObject({ enabled: false, content: '冬季关闭', keys: ['雪线'], source: entry })
+})
+
+function textChunk(key: string, object: unknown) {
+  const payload = Buffer.from(key + '\0' + Buffer.from(JSON.stringify(object)).toString('base64'))
+  const chunk = Buffer.alloc(payload.length + 12)
+  chunk.writeUInt32BE(payload.length)
+  chunk.write('tEXt', 4)
+  payload.copy(chunk, 8)
+  chunk.writeUInt32BE(crc32(chunk.subarray(4, payload.length + 8)), payload.length + 8)
+  return chunk
+}
+
+test('uses the ccv3 PNG payload over the chara fallback and retains the image', async () => {
+  const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/6V8AAAAASUVORK5CYII=', 'base64')
+  const png = Buffer.concat([pixel.subarray(0, -12), textChunk('chara', card),
+    textChunk('ccv3', { spec: 'chara_card_v3', data: { ...card, name: '小枝' } }), pixel.subarray(-12)])
+  const imported = await importFile(empty, new File([png], 'card.png'))
+  expect(imported.characters[0]?.name).toBe('小枝')
+  expect(imported.characters[0]?.portraitUrl).toBe('data:image/png;base64,' + png.toString('base64'))
+  await expect(importFile(empty, new File([pixel], 'image.png'))).rejects.toThrow('没有 SillyTavern')
+})
+
+function chat(content: unknown) {
+  return Response.json({
+    id: 'chat', created: 1, model: 'local',
+    choices: [{ index: 0, message: { role: 'assistant', content: JSON.stringify(content) }, finish_reason: 'stop' }],
+    usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 },
+  })
+}
+
+test('compatible chat provider rewrites a portrait prompt and calls the configured image bridge', async () => {
+  const project = await importFile(empty, jsonFile(card))
+  const imageEndpoint = 'http://art.test/render'
+  const itemId = project.characters[0]!.id
+  const mock = spyOn(transport, 'fetch').mockImplementation(async (url, init) => {
+    if (String(url) === imageEndpoint) {
+      expect(JSON.parse(String(init?.body))).toEqual({ kind: 'portrait', prompt: '雪中的蓝色大衣，正面半身' })
+      return Response.json({ url: 'https://art.test/generated.png' })
+    }
+    expect(String(url)).toBe('http://model.test/v1/chat/completions')
+    expect(String(init?.body)).toContain('改为冬装')
+    expect(String(init?.body)).toContain('北方小站')
+    return chat({ artPrompt: '雪中的蓝色大衣，正面半身' })
+  })
+  try {
+    const updated = await authorWithAI(project, { kind: 'portrait', itemId, instruction: '改为冬装' }, { ...settings, imageEndpoint })
+    expect(updated.characters[0]).toMatchObject({ id: itemId, name: card.name, portraitUrl: 'https://art.test/generated.png' })
+    expect(mock).toHaveBeenCalledTimes(2)
+  } finally {
+    mock.mockRestore()
+  }
+})
+
+test('play generation uses history, matching lore, previous draws and a free-form action', async () => {
+  let project = await importFile(empty, jsonFile({ entries: [bookEntry, { ...bookEntry, content: '禁用的词条', enabled: false }] }))
+  project = {
+    ...project,
+    scenes: [{ id: 'station', title: '北站', location: '候车室', summary: '', dialogue: [], choices: [], backgroundPrompt: '', backgroundUrl: '' }],
+    play: { sceneId: 'station', choices: [{ text: '询问时刻表' }], history: [
+      { sceneId: 'station', title: '北站', location: '候车室', dialogue: [{ speaker: '我', text: '窗外下雪了' }], input: '' },
+    ] },
+  }
+  const choices = ['拉开窗帘', '穿过站台', '递出车票']
+  const input = '把车票夹进日记'
+  const mock = spyOn(transport, 'fetch').mockImplementation(async (_url, init) => {
+    const body = String(init?.body)
+    expect(body).toContain(bookEntry.content)
+    expect(body).not.toContain('禁用的词条')
+    expect(body).toContain('窗外下雪了')
+    expect(body).toContain('询问时刻表')
+    return chat(body.includes(input)
+      ? { sceneId: 'station', title: '扉页', location: '候车室', dialogue: [{ speaker: '我', text: '留给明天吧。' }], choices }
+      : { choices })
+  })
+  try {
+    expect(await generateChoices(project, settings)).toEqual(choices.map(text => ({ text })))
+    const result = await generateNext(project, input, settings)
+    expect(result.turn).toMatchObject({ sceneId: 'station', title: '扉页', input })
+    expect(result.choices.map(choice => choice.text)).toEqual(choices)
+  } finally {
+    mock.mockRestore()
+  }
+})

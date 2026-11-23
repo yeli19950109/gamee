@@ -1,0 +1,68 @@
+import { Elysia, t } from 'elysia'
+import { createEmptyProject, type ProjectSummary } from '@galgame/shared'
+import { authorWithAI } from './ai'
+import { HttpError } from './errors'
+import { importFile } from './imports'
+import { deleteItem, putItem, renderArt } from './items'
+import { advance, redraw, startPlay } from './play'
+import { aiBody, itemBody, itemParams, settingsBody } from './schema'
+import { publicSettings, readSettings, saveSettings } from './settings'
+import { serveWeb } from './static'
+import type { StudioStore } from './store'
+
+export function createApp(store: StudioStore) {
+  const settings = () => readSettings(store.db)
+
+  return new Elysia()
+    .onError(({ error, set, code }) => {
+      if (error instanceof HttpError) set.status = error.status
+      else if (code === 'VALIDATION' || code === 'PARSE') {
+        set.status = 400
+        return { error: '提交的数据格式有误，请检查必填项' }
+      } else if (code === 'NOT_FOUND') {
+        set.status = 404
+        return { error: '接口不存在' }
+      } else set.status = 500
+      return { error: error instanceof Error ? error.message : '操作失败' }
+    })
+    .get('/api/projects', () => store.db.query<ProjectSummary, []>(`
+      SELECT id, json_extract(document, '$.title') AS title,
+        json_extract(document, '$.updatedAt') AS updatedAt FROM projects ORDER BY updatedAt DESC, rowid DESC
+    `).all())
+    .post('/api/projects', ({ body }) => {
+      const title = body.title.trim()
+      if (!title) throw new HttpError(400, '请填写作品名')
+      return store.insert(createEmptyProject(title))
+    }, { body: t.Object({ title: t.String() }) })
+    .get('/api/projects/:id', ({ params }) => store.read(params.id).project)
+    .patch('/api/projects/:id', ({ params, body }) => store.edit(params.id, project => {
+      if (body.title !== undefined) {
+        if (!body.title.trim()) throw new HttpError(400, '请填写作品名')
+        project.title = body.title.trim()
+      }
+      if (body.synopsis !== undefined) project.synopsis = body.synopsis
+      return project
+    }), { body: t.Object({ title: t.Optional(t.String()), synopsis: t.Optional(t.String()) }) })
+    .put('/api/projects/:id/items/:kind/:itemId', ({ params, body }) =>
+      store.edit(params.id, project => putItem(project, params.kind, params.itemId, body.item)),
+    { params: itemParams, body: itemBody })
+    .delete('/api/projects/:id/items/:kind/:itemId', ({ params }) =>
+      store.edit(params.id, project => deleteItem(project, params.kind, params.itemId)),
+    { params: itemParams })
+    .post('/api/projects/:id/ai', ({ params, body }) =>
+      store.edit(params.id, project => authorWithAI(project, body, settings())), { body: aiBody })
+    .post('/api/projects/:id/import', ({ params, body }) =>
+      store.edit(params.id, project => importFile(project, body.file)), { body: t.Object({ file: t.File() }) })
+    .post('/api/projects/:id/image', ({ params, body }) =>
+      store.edit(params.id, project => renderArt(project, body.kind, body.itemId, settings())),
+    { body: t.Object({ kind: t.Union([t.Literal('portrait'), t.Literal('background')]), itemId: t.String() }) })
+    .post('/api/projects/:id/play/start', ({ params, body }) =>
+      store.edit(params.id, project => startPlay(project, body?.sceneId, settings())),
+    { body: t.Optional(t.Object({ sceneId: t.Optional(t.String()) })) })
+    .post('/api/projects/:id/play/choices', ({ params }) => store.edit(params.id, project => redraw(project, settings())))
+    .post('/api/projects/:id/play/advance', ({ params, body }) =>
+      store.edit(params.id, project => advance(project, body.input, settings())), { body: t.Object({ input: t.String() }) })
+    .get('/api/settings', () => publicSettings(settings()))
+    .put('/api/settings', ({ body }) => saveSettings(store.db, body), { body: settingsBody })
+    .get('/*', ({ request }) => serveWeb(request))
+}

@@ -1,0 +1,93 @@
+import type { Choice, PlayState, Project, Scene, Turn } from '@galgame/shared'
+import { generateChoices, generateNext } from './ai'
+import { HttpError } from './errors'
+import type { ServerSettings } from './settings'
+
+function turnFromScene(scene: Scene, input: string): Turn {
+  return {
+    sceneId: scene.id, title: scene.title, location: scene.location, input,
+    dialogue: scene.dialogue.length ? scene.dialogue : [{ speaker: '旁白', text: scene.summary || scene.title }],
+  }
+}
+
+function localOptions(project: Project, scene: Scene): Choice[] {
+  const links = project.scenes.filter(other => other.id !== scene.id).map(other => ({
+    text: `前往「${other.title}」`, targetSceneId: other.id,
+  }))
+  return [
+    ...scene.choices, ...links,
+    { text: '环顾四周' }, { text: '整理已知线索' }, { text: '试着搭话' }, { text: '静候片刻' },
+  ].filter((choice, index, list) => list.findIndex(other => other.text === choice.text) === index)
+}
+
+function drawLocalChoices(project: Project, scene: Scene, previous: Choice[]) {
+  const pool = localOptions(project, scene)
+  // Prefer unused directions on a redraw, then fill the hand from the previous draw.
+  const previousTexts = new Set(previous.map(choice => choice.text))
+  const shuffled = pool.map(choice => ({ choice, weight: Math.random() + Number(previousTexts.has(choice.text)) }))
+  return shuffled.sort((a, b) => a.weight - b.weight).slice(0, 3).map(entry => entry.choice)
+}
+
+function localTurn(project: Project, scene: Scene, input: string): Turn {
+  const character = project.characters.find(person => person.id === scene.portraitCharacterId)
+    ?? project.characters[0]
+  const turn = turnFromScene(scene, input)
+  if (input === '环顾四周') turn.dialogue = [{ speaker: '旁白', text: scene.summary || scene.location || scene.title }]
+  else if (input === '整理已知线索') turn.dialogue = [{ speaker: '手记', text: project.lore.find(entry => entry.enabled)?.content || project.synopsis || scene.title }]
+  else if (input === '试着搭话' && character?.firstMessage) turn.dialogue = [{ speaker: character.name, text: character.firstMessage }]
+  else {
+    const beat = turn.dialogue[(project.play?.history.length ?? 0) % turn.dialogue.length]!
+    turn.dialogue = [{ speaker: '我', text: input }, beat]
+  }
+  return turn
+}
+
+function current(project: Project): { play: PlayState; scene: Scene } {
+  const play = project.play
+  const scene = project.scenes.find(scene => scene.id === play?.sceneId)
+  if (!play || !scene) throw new HttpError(400, '请先从一个场景开始试玩')
+  return { play, scene }
+}
+
+async function initialChoices(project: Project, scene: Scene, settings: ServerSettings) {
+  if (scene.choices.length) return scene.choices
+  return settings.provider === 'demo' ? drawLocalChoices(project, scene, []) : generateChoices(project, settings)
+}
+
+export async function startPlay(project: Project, sceneId: string | undefined, settings: ServerSettings) {
+  const scene = sceneId ? project.scenes.find(scene => scene.id === sceneId) : project.scenes[0]
+  if (!scene) throw new HttpError(400, '请先创建或选择一个场景')
+  project.play = { sceneId: scene.id, choices: [], history: [turnFromScene(scene, '')] }
+  project.play.choices = await initialChoices(project, scene, settings)
+  return project
+}
+
+export async function redraw(project: Project, settings: ServerSettings) {
+  const { play, scene } = current(project)
+  play.choices = settings.provider === 'demo'
+    ? drawLocalChoices(project, scene, play.choices)
+    : await generateChoices(project, settings)
+  return project
+}
+
+export async function advance(project: Project, rawInput: string, settings: ServerSettings) {
+  const input = rawInput.trim()
+  if (!input) throw new HttpError(400, '请输入下一步行动')
+  const { play, scene } = current(project)
+  const choice = play.choices.find(choice => choice.text === input)
+  const target = project.scenes.find(scene => scene.id === choice?.targetSceneId)
+  if (target) {
+    play.history.push(turnFromScene(target, input))
+    play.sceneId = target.id
+    play.choices = await initialChoices(project, target, settings)
+  } else if (settings.provider === 'demo') {
+    play.history.push(localTurn(project, scene, input))
+    play.choices = drawLocalChoices(project, scene, play.choices)
+  } else {
+    const { turn, choices } = await generateNext(project, input, settings)
+    play.sceneId = turn.sceneId
+    play.history.push(turn)
+    play.choices = choices
+  }
+  return project
+}
