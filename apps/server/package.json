@@ -1,0 +1,15 @@
+{
+  "name": "@galgame/server",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@galgame/shared": "workspace:*",
+    "@ai-sdk/anthropic": "^3.0.0",
+    "@ai-sdk/google": "^3.0.0",
+    "@ai-sdk/openai": "^3.0.0",
+    "@ai-sdk/openai-compatible": "^2.0.0",
+    "ai": "^6.0.0",
+    "elysia": "^1.4.0",
+    "zod": "^4.0.0"
+  }
+}
