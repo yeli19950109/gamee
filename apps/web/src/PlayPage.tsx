@@ -10,9 +10,9 @@ export default function PlayPage({ projectId }: { projectId?: string }) {
   const [settings, setSettings] = useState<ModelSettings | null>(null)
   const [openSettings, setOpenSettings] = useState(false)
   const [error, setError] = useState('')
-  const updatePhoneChat = useCallback(({ characterId, messages }: PhoneThreadResult) => {
+  const updatePhoneChat = useCallback(({ characterId, messages }: PhoneThreadResult, sessionId?: string) => {
     setProject(current => {
-      if (!current?.play) return current
+      if (!current?.play || current.play.sessionId !== sessionId) return current
       const phoneChats = { ...current.play.phoneChats, [characterId]: messages }
       return { ...current, play: { ...current.play, phoneChats } }
     })

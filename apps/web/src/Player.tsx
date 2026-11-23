@@ -1,35 +1,42 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowLeft, ArrowUpRight, BookOpen, Check, ChevronLeft, ChevronRight, CircleAlert, Clock3, CornerDownLeft, Feather, GitBranch, LoaderCircle, MapPin, Maximize2, Menu, MessageCircle, Minimize2, Moon, Play, RefreshCw, RotateCcw, Smartphone, Sun, Sunrise, Sunset, Sparkles, X } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, BookMarked, BookOpen, Check, ChevronLeft, ChevronRight, CircleAlert, Clock3, CornerDownLeft, Feather, GitBranch, LoaderCircle, MapPin, Maximize2, Menu, MessageCircle, Minimize2, Moon, Play, RefreshCw, RotateCcw, Smartphone, Sun, Sunrise, Sunset, Sparkles, X } from 'lucide-react'
 import { getCurrentMinutes, getGameTime, getPerformanceLines, getSceneCast, hasPerformanceOptions, type PhoneThreadResult, type Project, type Settings, type StagePreview } from '@galgame/shared'
 import { api } from './api'
 import Dialog from './Dialog'
 import StageChat from './StageChat'
 import StageArt from './StageArt'
 import PlayerPhone from './PlayerPhone'
+import PlayArchive from './PlayArchive'
 import './stage.css'
 
 type Props = {
   project: Project
   onProject: (project: Project) => void
-  onPhoneChat: (thread: PhoneThreadResult) => void
+  onPhoneChat: (thread: PhoneThreadResult, sessionId?: string) => void
   model: Settings | null
   onOpenSettings: () => void
   exitHref: string
 }
-type Panel = 'choices' | 'journal' | 'restart' | 'time' | 'menu' | 'chat' | 'phone'
+type Panel = 'choices' | 'journal' | 'restart' | 'time' | 'menu' | 'chat' | 'phone' | 'saves' | 'route'
 type Action = 'start' | 'choices' | 'advance' | 'time'
 type LinePosition = { key: string; index: number }
 
 const phaseIcons = { dawn: Sunrise, day: Sun, dusk: Sunset, night: Moon }
 const padded = (number: number) => String(number).padStart(2, '0')
 
-function loadPosition(key: string): LinePosition | null {
+function turnPositionKey(play: Project['play']) {
+  const turn = play?.history.at(-1)
+  return JSON.stringify([play?.sessionId ?? '', play?.history.length ?? 0, turn?.sceneId, turn?.input])
+}
+
+function loadPosition(key: string, sessionId: string): LinePosition | null {
   try {
     const record = JSON.parse(localStorage.getItem(key) ?? 'null') as LinePosition | null
     if (!record) return null
-    // Earlier versions included the full dialogue in the turn key.
-    const [count, sceneId, input] = JSON.parse(record.key)
-    return { key: JSON.stringify([count, sceneId, input]), index: record.index }
+    // Older cursors started with the turn count and sometimes included the entire dialogue.
+    const parts = JSON.parse(record.key)
+    if (typeof parts[0] === 'number') record.key = JSON.stringify([sessionId, ...parts.slice(0, 3)])
+    return record
   }
   catch { return null }
 }
@@ -45,9 +52,8 @@ export default function Player({ project, onProject, onPhoneChat, model, onOpenS
   const active = Boolean(play && turn && scene)
   const lines = turn?.dialogue ?? []
   const positionKey = 'luma-line:' + project.id
-  const turnKey = JSON.stringify([play?.history.length ?? 0, savedTurn?.sceneId, savedTurn?.input])
-  const [position, setPosition] = useState(() => loadPosition(positionKey))
-  const [restartCount, setRestartCount] = useState(0)
+  const turnKey = turnPositionKey(play)
+  const [position, setPosition] = useState(() => loadPosition(positionKey, play?.sessionId ?? ''))
   const lastIndex = position?.key === turnKey && Number.isInteger(position.index) ? position.index : 0
   const lineIndex = Math.max(0, Math.min(lastIndex, lines.length - 1))
   const savedLineIndex = Math.max(0, Math.min(lastIndex, (savedTurn?.dialogue.length ?? 0) - 1))
@@ -56,6 +62,7 @@ export default function Player({ project, onProject, onPhoneChat, model, onOpenS
   const PhaseIcon = phaseIcons[time.phase]
 
   const [panel, setPanel] = useState<Panel | null>(null)
+  const [archiveBack, setArchiveBack] = useState<'choices' | 'journal' | null>(null)
   const [busy, setBusy] = useState<Action | null>(null)
   const pending = useRef(false)
   const [error, setError] = useState('')
@@ -77,7 +84,7 @@ export default function Player({ project, onProject, onPhoneChat, model, onOpenS
     const controller = new AbortController()
     setDirecting(true)
     api<Pick<Project, 'updatedAt' | 'play'>>(`/projects/${project.id}/play/perform`, 'POST', {
-      sceneId: savedTurn.sceneId, turnNumber: play.history.length, lineIndex: savedLineIndex,
+      sceneId: savedTurn.sceneId, turnNumber: play.history.length, lineIndex: savedLineIndex, sessionId: play.sessionId ?? '',
     }, controller.signal).then(next => {
       if (!controller.signal.aborted) onProject({ ...project, ...next })
     }).catch((cause: Error) => {
@@ -98,25 +105,37 @@ export default function Player({ project, onProject, onPhoneChat, model, onOpenS
 
   const open = useCallback((next: Panel) => {
     setError('')
+    if (next === 'saves' || next === 'route') {
+      setArchiveBack(panel === 'choices' || panel === 'journal' ? panel : null)
+    }
     if (next === 'time') { setDay(String(time.day)); setClock(time.clock) }
     if (next === 'restart') setStartScene(scene?.id ?? '')
     setPanel(next)
-  }, [time.day, time.clock, scene?.id])
+  }, [panel, time.day, time.clock, scene?.id])
 
-  const setLine = useCallback((index: number) => {
-    const value = { key: turnKey, index }
+  const setLine = useCallback((index: number, key = turnKey) => {
+    const value = { key, index }
     localStorage.setItem(positionKey, JSON.stringify(value))
     setPosition(value)
   }, [positionKey, turnKey])
 
-  const act = useCallback(async (action: Action, body?: unknown) => {
+  function resumeAt(next: Project, index: number, reopenChoices = false) {
+    setLine(index, turnPositionKey(next.play))
+    setPreview(null)
+    setInput('')
+    setError('')
+    onProject(next)
+    setPanel(reopenChoices ? 'choices' : null)
+  }
+
+  const act = useCallback(async (action: Action, body?: Record<string, unknown>) => {
     if (pending.current) return
     pending.current = true
     setBusy(action)
     setError('')
     try {
-      const next = await api<Project>(`/projects/${project.id}/play/${action}`, 'POST', body)
-      if (action === 'start') setRestartCount(count => count + 1)
+      const payload = { ...body, lineIndex: savedLineIndex, sessionId: play?.sessionId ?? '' }
+      const next = await api<Project>(`/projects/${project.id}/play/${action}`, 'POST', payload)
       if (action === 'start' || action === 'advance') {
         localStorage.removeItem(positionKey)
         setPosition(null)
@@ -130,7 +149,7 @@ export default function Player({ project, onProject, onPhoneChat, model, onOpenS
       pending.current = false
       setBusy(null)
     }
-  }, [project.id, onProject, positionKey])
+  }, [project.id, play?.sessionId, savedLineIndex, onProject, positionKey])
 
   useEffect(() => {
     const update = () => setFullscreen(Boolean(document.fullscreenElement))
@@ -159,7 +178,7 @@ export default function Player({ project, onProject, onPhoneChat, model, onOpenS
       if (panel === 'choices') {
         const choiceIndex = /^[a-z]$/.test(key) ? key.charCodeAt(0) - 97 : -1
         const selected = choices?.[choiceIndex]
-        if (selected) { event.preventDefault(); void act('advance', { input: selected.text }) }
+        if (selected) { event.preventDefault(); void act('advance', { input: selected.text, choiceIndex }) }
         return
       }
       if (panel || document.querySelector('dialog[open], [role="dialog"]')) return
@@ -177,6 +196,7 @@ export default function Player({ project, onProject, onPhoneChat, model, onOpenS
         case 'j': open('journal'); break
         case 't': open('chat'); break
         case 'p': open('phone'); break
+        case 's': open('saves'); break
       }
     }
     window.addEventListener('keydown', handleKey)
@@ -195,7 +215,7 @@ export default function Player({ project, onProject, onPhoneChat, model, onOpenS
 
   return <main className="vn-stage" data-phase={time.phase} data-chat-open={panel === 'chat'} aria-label="剧情舞台">
     <StageArt scene={scene} phase={time.phase} dialogue={lines} lineIndex={lineIndex}
-      characters={project.characters} performanceLines={performanceLines} cueKey={restartCount + ':' + turnKey + '/' + lineIndex}
+      characters={project.characters} performanceLines={performanceLines} cueKey={turnKey + '/' + lineIndex}
       previewCast={preview?.cast ?? (preview?.portrait ? [preview.portrait] : undefined)}/>
 
     <div className="vn-ui" inert={panel === 'chat'}>
@@ -232,6 +252,7 @@ export default function Player({ project, onProject, onPhoneChat, model, onOpenS
           <p className="vn-dialogue" aria-live="polite" aria-atomic="true" key={turnKey + lineIndex}>{line?.text || scene?.summary}</p>
           <footer className="vn-reader-tools">
             <button className="vn-text-tool" title="剧情日记（J）" disabled={!!busy} onClick={() => open('journal')}><BookOpen size={15} />日记</button>
+            <button className="vn-text-tool" title="存档与读档（S）" disabled={!!busy} onClick={() => open('saves')}><BookMarked size={15} />存档</button>
             <button className="vn-text-tool" title="AI 对话（T）" disabled={!!busy} onClick={() => open('chat')}><MessageCircle size={15} />AI 对话</button>
             <button className="vn-act" disabled={!!busy} onClick={() => open('choices')}>选择行动<ArrowUpRight size={16} /></button>
           </footer>
@@ -248,9 +269,10 @@ export default function Player({ project, onProject, onPhoneChat, model, onOpenS
     {panel === 'choices' && play && <Dialog title="选择行动" close={() => setPanel(null)}>
       <div className="vn-choice-head">
         <span><GitBranch size={15} />{turn?.title}</span>
+        <button className="vn-modal-tool vn-choice-save" disabled={!!busy} onClick={() => open('saves')}><BookMarked size={14}/>存档</button>
         <button className="vn-modal-tool" disabled={!!busy} onClick={() => act('choices')}><RefreshCw size={14} className={busy === 'choices' ? 'spin' : ''} />{busy === 'choices' ? '抽取中…' : '重新抽取'}</button>
       </div>
-      <div className="vn-choices">{choices?.map((choice, i) => <button key={i} disabled={!!busy} onClick={() => act('advance', { input: choice.text })}>
+      <div className="vn-choices">{choices?.map((choice, i) => <button key={i} disabled={!!busy} onClick={() => act('advance', { input: choice.text, choiceIndex: i })}>
         <kbd>{i < 26 ? String.fromCharCode(65 + i) : i + 1}</kbd><span>{choice.text}</span><ChevronRight size={15} />
       </button>)}</div>
       <form className="vn-custom" onSubmit={event => { event.preventDefault(); if (input.trim()) void act('advance', { input: input.trim() }) }}>
@@ -262,6 +284,7 @@ export default function Player({ project, onProject, onPhoneChat, model, onOpenS
     </Dialog>}
 
     {panel === 'journal' && play && <Dialog title="剧情日记" close={() => setPanel(null)}>
+      <button className="vn-modal-tool vn-journal-route" onClick={() => open('route')}><GitBranch size={16}/>查看剧情分支与回溯</button>
       <div className="vn-journal">{play.history.slice().reverse().map((entry, i) => {
         const stamp = entry.timeMinutes == null ? null : getGameTime(entry.timeMinutes)
         const dialogue = i === 0 ? entry.dialogue.slice(0, lineIndex + 1) : entry.dialogue
@@ -275,7 +298,7 @@ export default function Player({ project, onProject, onPhoneChat, model, onOpenS
     </Dialog>}
 
     {panel === 'restart' && <Dialog title="选择起始场景" close={() => setPanel(null)}>
-      {active && <p className="vn-modal-note">重新开始会替换当前的试玩进度、剧情日记、手机私聊和相册。</p>}
+      {active && <p className="vn-modal-note">重新开始会建立新的试玩进度。当前路线会保存在「剧情分支」中，可随时回来。</p>}
       <div className="vn-scene-list">{project.scenes.map((entry, i) => {
         const thumbnail = entry.visualMode === 'cg' ? entry.cgUrl : entry.backgroundUrl
         return <button key={entry.id} type="button" aria-pressed={startScene === entry.id} onClick={() => setStartScene(entry.id)} disabled={!!busy}>
@@ -301,6 +324,8 @@ export default function Player({ project, onProject, onPhoneChat, model, onOpenS
 
     {panel === 'menu' && <Dialog title="舞台菜单" close={() => setPanel(null)}>
       <div className="vn-menu">
+        <button onClick={() => open('saves')}><BookMarked size={17}/>存档与读档</button>
+        <button onClick={() => open('route')}><GitBranch size={17}/>剧情分支与回溯</button>
         <button aria-pressed={autoPerform} onClick={toggleAutoPerform}><Sparkles size={17}/>
           {autoPerform ? 'AI 自动演出已开启' : connected ? '开启 AI 自动演出' : '连接模型以启用 AI 自动演出'}
         </button>
@@ -308,11 +333,13 @@ export default function Player({ project, onProject, onPhoneChat, model, onOpenS
         {!!project.scenes.length && <button onClick={() => open('restart')}><RotateCcw size={17} />从指定场景开始</button>}
         <a href={exitHref}><ArrowLeft size={17} />返回工作台</a>
       </div>
-      {active && <div className="vn-shortcuts"><span>对白翻页 <kbd>← →</kbd></span><span>手机 <kbd>P</kbd></span><span>日记 <kbd>J</kbd></span><span>AI 对话 <kbd>T</kbd></span></div>}
+      {active && <div className="vn-shortcuts"><span>对白翻页 <kbd>← →</kbd></span><span>存档 <kbd>S</kbd></span><span>手机 <kbd>P</kbd></span><span>日记 <kbd>J</kbd></span><span>AI 对话 <kbd>T</kbd></span></div>}
     </Dialog>}
 
+    {(panel === 'saves' || panel === 'route') && <PlayArchive project={project} lineIndex={savedLineIndex}
+      initialTab={panel} onRestore={resumeAt} onClose={() => setPanel(archiveBack)}/>}
     {active && <PlayerPhone key={project.id + ':' + (play?.sessionId ?? '')} open={panel === 'phone'} project={project}
-      lineIndex={savedLineIndex} onPhoneChat={onPhoneChat} modelConnected={connected}
+      lineIndex={savedLineIndex} onPhoneChat={thread => onPhoneChat(thread, play?.sessionId)} modelConnected={connected}
       onOpenSettings={onOpenSettings} onClose={() => setPanel(null)}/>}
     {panel === 'chat' && <StageChat project={project} onProject={onProject} onPreview={setPreview} lineIndex={savedLineIndex}
       modelConnected={!!model && model.provider !== 'demo'} onOpenSettings={onOpenSettings} onClose={() => setPanel(null)} />}

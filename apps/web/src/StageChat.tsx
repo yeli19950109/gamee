@@ -66,7 +66,7 @@ export default function StageChat({project, onProject, onPreview, modelConnected
         if (active.current !== controller) return
         setSteps(existing => [...existing, event.step])
         if (event.preview) onPreview(event.preview)
-      })
+      }, project.play?.sessionId ?? '')
       if (active.current !== controller) return
       onProject(result.project)
       setInput('')

@@ -1,7 +1,7 @@
 import type { AgentResult, StageChatEvent } from '@galgame/shared'
 
 export async function sendStageMessage(projectId: string, instruction: string, lineIndex: number, signal: AbortSignal,
-  onStep: (event: Extract<StageChatEvent, {type: 'step'}>) => void): Promise<AgentResult> {
+  onStep: (event: Extract<StageChatEvent, {type: 'step'}>) => void, sessionId?: string): Promise<AgentResult> {
   signal.throwIfAborted()
   const url = '/api/projects/' + encodeURIComponent(projectId) + '/play/chat'
   const requestId = crypto.randomUUID()
@@ -14,7 +14,7 @@ export async function sendStageMessage(projectId: string, instruction: string, l
   signal.addEventListener('abort', cancel, { once: true })
   try {
     const response = await fetch(url, {
-      method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ instruction, lineIndex, requestId }),
+      method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ instruction, lineIndex, sessionId, requestId }),
     })
     signal.throwIfAborted()
     if (!response.ok) {

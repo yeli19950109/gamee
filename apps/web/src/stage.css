@@ -136,6 +136,8 @@
 .vn-stage .luma-dialog::backdrop { background: #100e194f; backdrop-filter: blur(3px); }
 .vn-stage .luma-dialog .dialog-heading h2 { font-family: var(--vn-serif); letter-spacing: .06em; }
 .vn-choice-head { margin-bottom: 8px; }
+.vn-choice-head .vn-modal-tool { flex-shrink: 0; }
+.vn-choice-save { margin-left: auto; }
 .vn-choice-head > span { color: var(--vn-muted); font-size: 12px; display: flex; align-items: center; gap: 7px; }
 .vn-modal-tool { color: var(--vn-accent); }
 .vn-choices, .vn-menu, .vn-scene-list { display: grid; gap: 8px; }
@@ -152,6 +154,7 @@
 .vn-status, .vn-modal-note { color: var(--vn-muted); font-size: 13px; line-height: 1.65; margin: 12px 0; }
 .vn-status { gap: 7px; }
 .vn-journal article { margin: 0 0 16px; padding: 2px 0 6px 15px; border-left: 1px solid #ceb7b266; }
+.vn-journal-route { margin: 0 0 12px; }
 .vn-journal article:last-child { margin-bottom: 0; }
 .vn-journal small { color: var(--vn-accent); font-size: 12px; }
 .vn-journal h3 { margin: 4px 0 9px; font-size: 16px; }
@@ -200,6 +203,11 @@
   .vn-cast { inset: 15% 0 9%; --vn-roster-width: 100%; --vn-gap: 0px; }
   .vn-cast[data-count="1"] .vn-actor { width: 98%; }
   .vn-cast:not([data-count="1"]) { bottom: clamp(120px, 22dvh, 200px); }
+}
+@media (max-width: 400px) {
+  .vn-reader-tools { gap: 7px; flex-wrap: wrap; }
+  .vn-reader-tools .vn-text-tool { gap: 4px; }
+  .vn-reader-tools .vn-act { padding-inline: 9px; }
 }
 @media (max-height: 520px) {
   .vn-hud { padding-top: max(8px,env(safe-area-inset-top)); }
