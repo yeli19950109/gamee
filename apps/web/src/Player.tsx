@@ -1,20 +1,22 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowLeft, ArrowUpRight, BookOpen, Check, ChevronLeft, ChevronRight, CircleAlert, Clock3, CornerDownLeft, Feather, GitBranch, LoaderCircle, MapPin, Maximize2, Menu, MessageCircle, Minimize2, Moon, Play, RefreshCw, RotateCcw, Sun, Sunrise, Sunset, Sparkles, X } from 'lucide-react'
-import { getCurrentMinutes, getGameTime, getPerformanceLines, getSceneCast, hasPerformanceOptions, type Project, type Settings, type StagePreview } from '@galgame/shared'
+import { ArrowLeft, ArrowUpRight, BookOpen, Check, ChevronLeft, ChevronRight, CircleAlert, Clock3, CornerDownLeft, Feather, GitBranch, LoaderCircle, MapPin, Maximize2, Menu, MessageCircle, Minimize2, Moon, Play, RefreshCw, RotateCcw, Smartphone, Sun, Sunrise, Sunset, Sparkles, X } from 'lucide-react'
+import { getCurrentMinutes, getGameTime, getPerformanceLines, getSceneCast, hasPerformanceOptions, type PhoneThreadResult, type Project, type Settings, type StagePreview } from '@galgame/shared'
 import { api } from './api'
 import Dialog from './Dialog'
 import StageChat from './StageChat'
 import StageArt from './StageArt'
+import PlayerPhone from './PlayerPhone'
 import './stage.css'
 
 type Props = {
   project: Project
   onProject: (project: Project) => void
+  onPhoneChat: (thread: PhoneThreadResult) => void
   model: Settings | null
   onOpenSettings: () => void
   exitHref: string
 }
-type Panel = 'choices' | 'journal' | 'restart' | 'time' | 'menu' | 'chat'
+type Panel = 'choices' | 'journal' | 'restart' | 'time' | 'menu' | 'chat' | 'phone'
 type Action = 'start' | 'choices' | 'advance' | 'time'
 type LinePosition = { key: string; index: number }
 
@@ -32,7 +34,7 @@ function loadPosition(key: string): LinePosition | null {
   catch { return null }
 }
 
-export default function Player({ project, onProject, model, onOpenSettings, exitHref }: Props) {
+export default function Player({ project, onProject, onPhoneChat, model, onOpenSettings, exitHref }: Props) {
   const [preview, setPreview] = useState<StagePreview | null>(null)
   const play = project.play
   const savedTurn = play?.history.at(-1)
@@ -174,6 +176,7 @@ export default function Player({ project, onProject, model, onOpenSettings, exit
           break
         case 'j': open('journal'); break
         case 't': open('chat'); break
+        case 'p': open('phone'); break
       }
     }
     window.addEventListener('keydown', handleKey)
@@ -204,6 +207,8 @@ export default function Player({ project, onProject, model, onOpenSettings, exit
           </div>
         </div>
         <div className="vn-hud-actions">
+          {active && <button className="vn-glass-icon vn-phone-launch" aria-label="打开手机" title="打开手机（P）"
+            aria-haspopup="dialog" disabled={!!busy} onClick={() => open('phone')}><Smartphone size={19}/><span>手机</span></button>}
           <button className="vn-clock" disabled={!active || !!busy} onClick={() => open('time')} title="调整游戏时间" aria-label={`调整游戏时间，第 ${time.day} 天 ${time.clock} ${time.label}`}>
             <PhaseIcon size={20} /><span><small>第 {time.day} 天 · {time.label}</small><strong>{time.clock}</strong></span>
           </button>
@@ -270,7 +275,7 @@ export default function Player({ project, onProject, model, onOpenSettings, exit
     </Dialog>}
 
     {panel === 'restart' && <Dialog title="选择起始场景" close={() => setPanel(null)}>
-      {active && <p className="vn-modal-note">重新开始会替换当前的试玩进度和剧情日记。</p>}
+      {active && <p className="vn-modal-note">重新开始会替换当前的试玩进度、剧情日记、手机私聊和相册。</p>}
       <div className="vn-scene-list">{project.scenes.map((entry, i) => {
         const thumbnail = entry.visualMode === 'cg' ? entry.cgUrl : entry.backgroundUrl
         return <button key={entry.id} type="button" aria-pressed={startScene === entry.id} onClick={() => setStartScene(entry.id)} disabled={!!busy}>
@@ -303,9 +308,12 @@ export default function Player({ project, onProject, model, onOpenSettings, exit
         {!!project.scenes.length && <button onClick={() => open('restart')}><RotateCcw size={17} />从指定场景开始</button>}
         <a href={exitHref}><ArrowLeft size={17} />返回工作台</a>
       </div>
-      {active && <div className="vn-shortcuts"><span>对白翻页 <kbd>← →</kbd></span><span>日记 <kbd>J</kbd></span><span>AI 对话 <kbd>T</kbd></span></div>}
+      {active && <div className="vn-shortcuts"><span>对白翻页 <kbd>← →</kbd></span><span>手机 <kbd>P</kbd></span><span>日记 <kbd>J</kbd></span><span>AI 对话 <kbd>T</kbd></span></div>}
     </Dialog>}
 
+    {active && <PlayerPhone key={project.id + ':' + (play?.sessionId ?? '')} open={panel === 'phone'} project={project}
+      lineIndex={savedLineIndex} onPhoneChat={onPhoneChat} modelConnected={connected}
+      onOpenSettings={onOpenSettings} onClose={() => setPanel(null)}/>}
     {panel === 'chat' && <StageChat project={project} onProject={onProject} onPreview={setPreview} lineIndex={savedLineIndex}
       modelConnected={!!model && model.provider !== 'demo'} onOpenSettings={onOpenSettings} onClose={() => setPanel(null)} />}
   </main>

@@ -93,6 +93,7 @@
   border-radius: 10px;
 }
 .vn-glass-icon { width: 42px; height: 42px; padding: 0; justify-content: center; flex-shrink: 0; }
+.vn-phone-launch { width: auto; gap: 6px; padding: 0 11px; font-size: 13px; }
 .vn-clock { gap: 10px; padding: 4px 13px; min-height: 42px; text-align: left; }
 .vn-clock svg { color: var(--vn-accent); }
 .vn-clock span { display: grid; gap: 1px; }
@@ -185,6 +186,8 @@
   .vn-heading h1 { font-size: 17px; letter-spacing: .035em; }
   .vn-hud-actions { gap: 5px; }
   .vn-glass-icon { width: 35px; height: 39px; border-radius: 8px; }
+  .vn-phone-launch { padding: 0; }
+  .vn-phone-launch span { display: none; }
   .vn-clock { min-height: 39px; padding: 4px 6px; gap: 5px; border-radius: 8px; }
   .vn-clock > svg { width: 15px; }
   .vn-clock small { font-size: 9px; }

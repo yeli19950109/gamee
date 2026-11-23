@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { LoaderCircle } from 'lucide-react'
-import type { Project, ProjectSummary, Settings as ModelSettings } from '@galgame/shared'
+import type { PhoneThreadResult, Project, ProjectSummary, Settings as ModelSettings } from '@galgame/shared'
 import { api } from './api'
 import Player from './Player'
 import Settings from './Settings'
@@ -10,6 +10,13 @@ export default function PlayPage({ projectId }: { projectId?: string }) {
   const [settings, setSettings] = useState<ModelSettings | null>(null)
   const [openSettings, setOpenSettings] = useState(false)
   const [error, setError] = useState('')
+  const updatePhoneChat = useCallback(({ characterId, messages }: PhoneThreadResult) => {
+    setProject(current => {
+      if (!current?.play) return current
+      const phoneChats = { ...current.play.phoneChats, [characterId]: messages }
+      return { ...current, play: { ...current.play, phoneChats } }
+    })
+  }, [])
   useEffect(() => {
     const controller = new AbortController()
     const load = async () => {
@@ -38,7 +45,7 @@ export default function PlayPage({ projectId }: { projectId?: string }) {
     {error ? <><p role="alert">{error}</p><a className="button primary" href="/studio">打开工作台</a></> : <><LoaderCircle size={22} className="spin"/>正在打开舞台…</>}
   </main>
   return <>
-    <Player project={project} onProject={setProject} model={settings} onOpenSettings={() => setOpenSettings(true)}
+    <Player project={project} onProject={setProject} onPhoneChat={updatePhoneChat} model={settings} onOpenSettings={() => setOpenSettings(true)}
       exitHref={'/studio/' + encodeURIComponent(project.id)}/>
     {openSettings && <Settings onClose={() => setOpenSettings(false)} onSaved={setSettings}/>}
   </>
