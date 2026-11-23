@@ -70,12 +70,14 @@ export async function redraw(project: Project, settings: ServerSettings) {
   return project
 }
 
-export async function advance(project: Project, rawInput: string, settings: ServerSettings) {
+export async function advance(project: Project, rawInput: string, settings: ServerSettings, choiceIndex?: number) {
   const input = rawInput.trim()
   if (!input) throw new HttpError(400, '请输入下一步行动')
   const { play, scene } = current(project)
-  const choice = play.choices.find(choice => choice.text === input)
+  const choice = choiceIndex === undefined ? play.choices.find(choice => choice.text === input) : play.choices[choiceIndex]
+  if (choiceIndex !== undefined && choice?.text.trim() !== input) throw new HttpError(400, '选项已改变，请重新选择')
   const target = project.scenes.find(scene => scene.id === choice?.targetSceneId)
+  if (choice?.targetSceneId && !target) throw new HttpError(409, '这个分支的目标场景已从作品删除，请选择其他行动')
   const timeMinutes = getNextMinutes(project)
   if (target) {
     play.history.push(turnFromScene(target, input, timeMinutes))
@@ -90,6 +92,7 @@ export async function advance(project: Project, rawInput: string, settings: Serv
     play.history.push(turn)
     play.choices = choices
   }
+  if (choiceIndex !== undefined) play.history.at(-1)!.choiceIndex = choiceIndex
   return project
 }
 

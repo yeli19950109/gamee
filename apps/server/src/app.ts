@@ -9,11 +9,14 @@ import { readPhoneThread, sendPhoneMessage } from './phone'
 import { importLive2D, readLive2DAsset } from './model-assets'
 import { deleteItem, putItem, renderArt } from './items'
 import { advance, redraw, setGameTime, startPlay } from './play'
+import { checkpoint, checkCursor, readArchive, restorePlay, savePlay } from './play-archive'
 import { aiBody, itemBody, itemParams, settingsBody } from './schema'
 import { publicSettings, readSettings, saveSettings } from './settings'
 import { serveWeb } from './static'
 import { createStageChats } from './stage-chat'
 import type { StudioStore } from './store'
+
+const cursorFields = { lineIndex: t.Optional(t.Integer({ minimum: 0 })), sessionId: t.Optional(t.String()) }
 
 export function createApp(store: StudioStore) {
   const settings = () => readSettings(store.db)
@@ -79,9 +82,12 @@ export function createApp(store: StudioStore) {
     }, { body: t.Object({ instruction: t.String() }) })
     .post('/api/projects/:id/play/perform', async ({ params, body, request, server }) => {
       server?.timeout(request, 0)
-      const project = await store.edit(params.id, project => directUnscoredLine(project, body, settings(), request.signal))
+      const project = await store.edit(params.id, project => {
+        checkCursor(project, body)
+        return directUnscoredLine(project, body, settings(), request.signal)
+      })
       return { updatedAt: project.updatedAt, play: project.play }
-    }, { body: t.Object({ sceneId: t.String(), turnNumber: t.Integer({ minimum: 1 }), lineIndex: t.Integer({ minimum: 0 }) }) })
+    }, { body: t.Object({ sceneId: t.String(), turnNumber: t.Integer({ minimum: 1 }), lineIndex: t.Integer({ minimum: 0 }), sessionId: t.Optional(t.String()) }) })
     .get('/api/projects/:id/play/phone/:characterId', ({ params }) =>
       readPhoneThread(store.read(params.id).project, params.characterId))
     .post('/api/projects/:id/play/phone/:characterId', ({ params, body, request, server }) => {
@@ -95,22 +101,41 @@ export function createApp(store: StudioStore) {
       const instruction = body.instruction.trim()
       if (!instruction) throw new HttpError(400, '请输入对话内容')
       server?.timeout(request, 0)
-      return chats.start(params.id, instruction, body.lineIndex ?? 0, settings(), request.signal, body.requestId)
-    }, { body: t.Object({ instruction: t.String(), lineIndex: t.Optional(t.Integer({ minimum: 0 })), requestId: t.Optional(t.String({ minLength: 1 })) }) })
+      return chats.start(params.id, instruction, body, settings(), request.signal, body.requestId)
+    }, { body: t.Object({ instruction: t.String(), ...cursorFields, requestId: t.Optional(t.String({ minLength: 1 })) }) })
     .post('/api/projects/:id/play/chat/:requestId/cancel', ({ params }) => chats.cancel(params.id, params.requestId))
     .post('/api/projects/:id/import', ({ params, body }) =>
       store.edit(params.id, project => importFile(project, body.file)), { body: t.Object({ file: t.File() }) })
     .post('/api/projects/:id/image', ({ params, body }) =>
       store.edit(params.id, project => renderArt(project, body.kind, body.itemId, settings())),
     { body: t.Object({ kind: t.Union([t.Literal('portrait'), t.Literal('background')]), itemId: t.String() }) })
-    .post('/api/projects/:id/play/start', ({ params, body }) =>
-      store.edit(params.id, project => startPlay(project, body?.sceneId, settings())),
-    { body: t.Optional(t.Object({ sceneId: t.Optional(t.String()) })) })
-    .post('/api/projects/:id/play/time', ({ params, body }) =>
-      store.edit(params.id, project => setGameTime(project, body.timeMinutes)), { body: t.Object({ timeMinutes: t.Integer({ minimum: 0 }) }) })
-    .post('/api/projects/:id/play/choices', ({ params }) => store.edit(params.id, project => redraw(project, settings())))
-    .post('/api/projects/:id/play/advance', ({ params, body }) =>
-      store.edit(params.id, project => advance(project, body.input, settings())), { body: t.Object({ input: t.String() }) })
+    .get('/api/projects/:id/play/archive', ({ params }) => readArchive(store, params.id))
+    .post('/api/projects/:id/play/saves', ({ params, body }) => savePlay(store, params.id, body.name, body),
+      { body: t.Object({ name: t.String(), ...cursorFields }) })
+    .post('/api/projects/:id/play/saves/:saveId/load', ({ params, body }) => restorePlay(store, params.id, 'save', params.saveId, body ?? {}),
+      { body: t.Optional(t.Object(cursorFields)) })
+    .post('/api/projects/:id/play/route/:nodeId/restore', ({ params, body }) => restorePlay(store, params.id, 'node', params.nodeId, body ?? {}),
+      { body: t.Optional(t.Object(cursorFields)) })
+    .post('/api/projects/:id/play/start', ({ params, body }) => store.edit(params.id, project => {
+      checkCursor(project, body ?? {})
+      return startPlay(project, body?.sceneId, settings())
+    }, { beforeSave(before) {
+      if (before.play?.history.length) checkpoint(store, before, body?.lineIndex ?? 0, 'tip')
+    } }), { body: t.Optional(t.Object({ sceneId: t.Optional(t.String()), ...cursorFields })) })
+    .post('/api/projects/:id/play/time', ({ params, body }) => store.edit(params.id, project => {
+      checkCursor(project, body)
+      return setGameTime(project, body.timeMinutes)
+    }), { body: t.Object({ timeMinutes: t.Integer({ minimum: 0 }), ...cursorFields }) })
+    .post('/api/projects/:id/play/choices', ({ params, body }) => store.edit(params.id, project => {
+      checkCursor(project, body ?? {})
+      return redraw(project, settings())
+    }), { body: t.Optional(t.Object(cursorFields)) })
+    .post('/api/projects/:id/play/advance', ({ params, body }) => store.edit(params.id, project => {
+      checkCursor(project, body)
+      return advance(project, body.input, settings(), body.choiceIndex)
+    }, { beforeSave(before, updated) {
+      updated.play!.routeAnchorId = checkpoint(store, before, body.lineIndex ?? 0, 'decision')
+    } }), { body: t.Object({ input: t.String(), choiceIndex: t.Optional(t.Integer({ minimum: 0 })), ...cursorFields }) })
     .post('/api/assets/live2d', ({ body }) => importLive2D(store.db, body.files, body.paths),
       { body: t.Object({ files: t.Files(), paths: t.Array(t.String()) }) })
     .get('/api/assets/live2d/:bundle/*', ({ params, request }) => readLive2DAsset(store.db, params.bundle, request.url))

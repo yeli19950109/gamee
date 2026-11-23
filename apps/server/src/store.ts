@@ -7,6 +7,7 @@ import { withCardDetails } from './imports'
 import { upgradeDemoStage } from './demo-upgrade'
 import { recordStageCgs } from './cg-album'
 import { loadPhoneChats, phoneSession, projectDocument } from './phone-store'
+import { initArchiveTables } from './play-archive'
 
 type ProjectRow = { document: string; revision: number }
 
@@ -32,6 +33,7 @@ export class StudioStore {
       ) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY, document TEXT NOT NULL);
     `)
+    initArchiveTables(this.db)
     if (!this.db.query('SELECT id FROM projects LIMIT 1').get()) this.insert(demo)
   }
 
@@ -55,21 +57,36 @@ export class StudioStore {
     return { project: loadPhoneChats(this.db, project), revision: row.revision }
   }
 
-  async edit(id: string, change: (project: Project) => Project | undefined | Promise<Project | undefined>) {
+  async edit(id: string, change: (project: Project) => Project | undefined | Promise<Project | undefined>, options?: {
+    beforeSave?: (before: Project, updated: Project) => void
+    preserveAlbum?: boolean
+  }) {
     const { project, revision } = this.read(id)
     const previousSession = project.play && phoneSession(project.play)
     const previousContacts = project.characters.map(character => character.id)
     const updated = await change(project)
     if (updated === undefined) return this.read(id).project
-    recordStageCgs(updated)
+    if (!options?.preserveAlbum) recordStageCgs(updated)
     updated.updatedAt = new Date().toISOString()
     return this.db.transaction(() => {
+      if (options?.beforeSave) {
+        // SMS can arrive during model generation without changing the story revision.
+        const before = this.read(id)
+        if (before.revision !== revision) throw new HttpError(409, '作品已在其他操作中更新，请重新打开作品后重试')
+        options.beforeSave(before.project, updated)
+      }
       const result = this.db.query(`
         UPDATE projects SET document = ?, revision = revision + 1 WHERE id = ? AND revision = ?
       `).run(projectDocument(updated), id, revision)
       if (!result.changes) throw new HttpError(409, '作品已在其他操作中更新，请重新打开作品后重试')
       if (previousSession !== (updated.play && phoneSession(updated.play))) {
         this.db.query('DELETE FROM phone_threads WHERE project_id = ?').run(id)
+        if (updated.play?.phoneChats) {
+          const insert = this.db.query('INSERT INTO phone_threads(project_id, session_id, character_id, messages) VALUES (?, ?, ?, ?)')
+          for (const [characterId, thread] of Object.entries(updated.play.phoneChats)) {
+            insert.run(id, phoneSession(updated.play), characterId, JSON.stringify(thread))
+          }
+        }
       } else {
         const contacts = new Set(updated.characters.map(character => character.id))
         for (const contact of previousContacts) {

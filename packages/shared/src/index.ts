@@ -96,6 +96,7 @@ export interface Turn {
   location: string
   dialogue: Dialogue[]
   input: string
+  choiceIndex?: number
   timeMinutes?: number
 }
 
@@ -127,6 +128,7 @@ export interface PhoneThreadResult {
 }
 
 export interface PlayState {
+  routeAnchorId?: string
   sessionId?: string
   phoneChats?: Record<string, PhoneMessage[]>
   sceneId: string
@@ -134,6 +136,39 @@ export interface PlayState {
   directorChat?: StageMessage[]
   seenCgs?: SeenCg[]
   choices: Choice[]
+}
+
+export interface RouteNode {
+  id: string
+  parentId: string | null
+  kind: 'decision' | 'manual' | 'tip'
+  sceneId: string
+  title: string
+  location: string
+  input: string
+  choiceIndex?: number
+  turnNumber: number
+  lineIndex: number
+  timeMinutes: number
+  createdAt: string
+}
+
+export interface PlaySave {
+  id: string
+  name: string
+  nodeId: string
+  createdAt: string
+}
+
+export interface PlayArchive {
+  nodes: RouteNode[]
+  saves: PlaySave[]
+  anchorId: string | null
+}
+
+export interface PlayRestore {
+  project: Project
+  lineIndex: number
 }
 
 export interface ProjectSummary {
