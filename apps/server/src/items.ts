@@ -40,7 +40,7 @@ export function deleteItem(project: Project, kind: ItemKind, id: string) {
   return project
 }
 
-export async function renderArt(project: Project, kind: 'portrait' | 'background', itemId: string, settings: ServerSettings) {
+export async function renderArt(project: Project, kind: 'portrait' | 'background', itemId: string, settings: ServerSettings, signal?: AbortSignal) {
   if (!settings.imageEndpoint) throw new HttpError(400, '请先在模型设置中填写生图服务地址')
   if (kind === 'portrait') {
     const character = project.characters.find(item => item.id === itemId)
@@ -48,14 +48,14 @@ export async function renderArt(project: Project, kind: 'portrait' | 'background
     if (!character.portraitPrompt.trim()) throw new HttpError(400, '请先填写立绘提示词')
     character.portraitUrl = await generateImage({
       kind, prompt: character.portraitPrompt, referenceUrl: character.portraitUrl || undefined,
-    }, settings)
+    }, settings, signal)
   } else {
     const scene = project.scenes.find(item => item.id === itemId)
     if (!scene) throw new HttpError(404, '找不到这个场景')
     if (!scene.backgroundPrompt.trim()) throw new HttpError(400, '请先填写背景提示词')
     scene.backgroundUrl = await generateImage({
       kind, prompt: scene.backgroundPrompt, referenceUrl: scene.backgroundUrl || undefined,
-    }, settings)
+    }, settings, signal)
   }
   return project
 }

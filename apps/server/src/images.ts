@@ -4,7 +4,7 @@ import { webDist } from './paths'
 
 /** An adapter can call an image model directly, or submit and await a ComfyUI workflow. */
 export interface ImageProvider {
-  generate(request: ImageRequest): Promise<string>
+  generate(request: ImageRequest, signal?: AbortSignal): Promise<string>
 }
 
 export interface ImageRequest {
@@ -33,9 +33,9 @@ async function bridgeReference(url: string | undefined) {
 /** HTTP bridge: POST the request and return { "url": "<absolute URL or image data URL>" }. */
 export function httpImageProvider(endpoint: string): ImageProvider {
   return {
-    async generate(request) {
+    async generate(request, signal) {
       const response = await fetch(endpoint, {
-        method: 'POST',
+        method: 'POST', signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...request, referenceUrl: await bridgeReference(request.referenceUrl) }),
       })
@@ -49,7 +49,7 @@ export function httpImageProvider(endpoint: string): ImageProvider {
   }
 }
 
-export async function generateImage(request: ImageRequest, settings: { imageEndpoint: string }) {
+export async function generateImage(request: ImageRequest, settings: { imageEndpoint: string }, signal?: AbortSignal) {
   if (!settings.imageEndpoint) throw new HttpError(400, '请先在模型设置中填写生图服务地址')
-  return httpImageProvider(settings.imageEndpoint).generate(request)
+  return httpImageProvider(settings.imageEndpoint).generate(request, signal)
 }

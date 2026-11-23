@@ -46,7 +46,7 @@ const playChoices = z.array(requiredText)
   .refine(choices => choices.length === 3 && new Set(choices).size === 3, '需要三个不同的行动选项')
   .describe('三个有实质区别的、玩家可以马上采取的行动')
 
-function languageModel(settings: ServerSettings) {
+export function languageModel(settings: ServerSettings) {
   const options = { apiKey: settings.apiKey || undefined, baseURL: settings.baseURL || undefined }
   switch (settings.provider) {
     case 'openai': return createOpenAI(options)(settings.model)

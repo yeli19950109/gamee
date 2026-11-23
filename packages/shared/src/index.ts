@@ -86,4 +86,14 @@ export interface AIRequest {
   itemId?: string
   instruction: string
 }
+export interface AgentStep {
+  tool: string
+  label: string
+  changed: boolean
+}
+export interface AgentResult {
+  project: Project
+  summary: string
+  steps: AgentStep[]
+}
 export { createDemoProject, createEmptyProject } from './seed'

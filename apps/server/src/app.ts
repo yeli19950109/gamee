@@ -1,6 +1,7 @@
 import { Elysia, t } from 'elysia'
-import { createEmptyProject, type ProjectSummary } from '@galgame/shared'
+import { createEmptyProject, type AgentResult, type ProjectSummary } from '@galgame/shared'
 import { authorWithAI } from './ai'
+import { runAuthorAgent } from './author-agent'
 import { HttpError } from './errors'
 import { importFile } from './imports'
 import { deleteItem, putItem, renderArt } from './items'
@@ -52,6 +53,18 @@ export function createApp(store: StudioStore) {
     { params: itemParams })
     .post('/api/projects/:id/ai', ({ params, body }) =>
       store.edit(params.id, project => authorWithAI(project, body, settings())), { body: aiBody })
+    .post('/api/projects/:id/agent', async ({ params, body, request, server }) => {
+      const instruction = body.instruction.trim()
+      if (!instruction) throw new HttpError(400, '请填写创作任务')
+      server?.timeout(request, 0)
+      let result!: AgentResult
+      const project = await store.edit(params.id, async draft => {
+        result = await runAuthorAgent(draft, instruction, settings(), request.signal)
+        request.signal.throwIfAborted()
+        return result.steps.some(step => step.changed) ? result.project : undefined
+      })
+      return { ...result, project }
+    }, { body: t.Object({ instruction: t.String() }) })
     .post('/api/projects/:id/import', ({ params, body }) =>
       store.edit(params.id, project => importFile(project, body.file)), { body: t.Object({ file: t.File() }) })
     .post('/api/projects/:id/image', ({ params, body }) =>

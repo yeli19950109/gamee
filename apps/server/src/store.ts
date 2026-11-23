@@ -42,9 +42,10 @@ export class StudioStore {
     return { project, revision: row.revision }
   }
 
-  async edit(id: string, change: (project: Project) => Project | Promise<Project>) {
+  async edit(id: string, change: (project: Project) => Project | undefined | Promise<Project | undefined>) {
     const { project, revision } = this.read(id)
     const updated = await change(project)
+    if (updated === undefined) return this.read(id).project
     updated.updatedAt = new Date().toISOString()
     const result = this.db.query(`
       UPDATE projects SET document = ?, revision = revision + 1 WHERE id = ? AND revision = ?
