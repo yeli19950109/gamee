@@ -82,6 +82,8 @@ export default function App({ projectId }: { projectId?: string }) {
     } catch (err) { setError((err as Error).message) }
     finally { setBusy(false) }
   }
+  const coverScene = project?.scenes[0]
+  const cover = coverScene?.visualMode === 'cg' ? coverScene.cgUrl : coverScene?.backgroundUrl
   const renderLink = (link: typeof links[number]) => <button key={link.id} onClick={() => navigate(link.id)}
     className={'nav-link ' + (view === link.id ? 'selected' : '')} aria-current={view === link.id ? 'page' : undefined}>
     <link.icon size={18} strokeWidth={1.75}/><span>{link.title}</span>
@@ -95,7 +97,7 @@ export default function App({ projectId }: { projectId?: string }) {
         <button className="mobile-close icon-control" aria-label="收起导航" onClick={() => setMenu(false)}><PanelLeftClose size={18}/></button>
       </div>
       <button className="project-switch" disabled={agentRunning} onClick={() => { setModal('projects'); setMenu(false) }}>
-        <span className="switch-thumb">{project?.scenes[0]?.backgroundUrl ? <img src={project.scenes[0].backgroundUrl} alt=""/> : <BookOpen size={19}/>}</span>
+        <span className="switch-thumb">{cover ? <img src={cover} alt=""/> : <BookOpen size={19}/>}</span>
         <span><small>当前作品</small><b>{project?.title || '选择作品'}</b></span><ChevronsUpDown className="switch-caret" size={15}/>
       </button>
       <nav aria-label="主导航">

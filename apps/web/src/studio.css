@@ -77,6 +77,15 @@
 .edit-art-empty { display: grid; place-items: center; color: #9386a7; }
 .art-editor-content { min-width: 0; display: grid; gap: 10px; }
 .art-editor-tools .edit-btn { font-size: 12px; min-height: 32px; }
+.edit-model-preview { display: grid; place-items: center; position: relative; isolation: isolate; height: clamp(180px,30vh,310px); overflow: hidden; border: 1px solid var(--edit-line); border-radius: 9px; background: var(--edit-control); }
+.edit-cast { display: grid; gap: 5px; margin: 0; padding-left: 1.8em; color: var(--edit-muted); }
+.edit-cast li { padding-left: 3px; }
+.edit-cast-row { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border: 1px solid var(--edit-line); border-radius: 8px; }
+.edit-cast-name { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--edit-text); }
+.edit-cast-row .lib-thumb { width: 29px; height: 33px; flex-basis: 29px; border-radius: 5px; }
+.edit-speaker-fields { display: grid; gap: 7px; min-width: 0; }
+.edit-dialogue { grid-template-columns: minmax(130px,1fr) minmax(0,2.5fr) auto; padding: 10px 0; border-bottom: 1px solid var(--edit-line); }
+.edit-dialogue > textarea { min-height: 100%; }
 .edit-checkbox { display: inline-flex; align-items: center; gap: 8px; color: var(--edit-muted); }
 .edit-checkbox input { accent-color: var(--edit-accent); }
 .studio-empty { text-align: center; justify-items: center; align-content: center; min-height: 200px; }
@@ -102,6 +111,7 @@
   .edit-two { grid-template-columns: 1fr; }
   .edit-form-heading, .edit-subhead { flex-wrap: wrap; }
   .edit-dialogue { grid-template-columns: minmax(0,1fr) auto; }
+  .edit-speaker-fields { grid-column: 1; grid-row: 1; grid-template-columns: repeat(2,minmax(0,1fr)); }
   .edit-dialogue input { grid-column: 1; }
   .edit-dialogue textarea { grid-column: 1; grid-row: 2; }
   .edit-dialogue .edit-icon { grid-column: 2; grid-row: 1; }

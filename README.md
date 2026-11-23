@@ -38,9 +38,21 @@ bun run start
 
 游戏时钟默认从第 1 天 17:30 开始，每次行动推进 30 分钟，跨过午夜进入下一天。翻对白、看日记、询问 AI 和重抽选项均不耗时。「剧本工坊 → 游戏时间」可设置开场时间与每次行动的分钟数，设为 0 即可手动推进。点击舞台上的时钟，可直接更改当前回合的日期和时间，日记保留以前回合的时间。
 
-05:00 至 08:00 为清晨，08:00 至 17:00 为白昼，17:00 至 19:00 为黄昏，其余时间为夜晚。「场景库 → 场景背景 → 背景时段」支持分别上传图片或填写地址。舞台优先显示对应时段的专图，缺省时使用默认图并调整光照。AI 生成选项和续写时也能读取故事时间。
+05:00 至 08:00 为清晨，08:00 至 17:00 为白昼，17:00 至 19:00 为黄昏，其余时间为夜晚。「场景库 → 舞台画面」支持分别上传图片或填写地址。舞台优先显示对应时段的专图，缺省时使用默认图并调整光照。AI 生成选项和续写时也能读取故事时间。
 
 点击「AI 对话」（快捷键 T），可以直接追问剧情，或输入「把时间改到晚上九点，只改我正在看的这一句，让澪提到灯塔」。对话使用当前对白、游戏时间和已有聊天作为上下文。工具执行期间，画面可预览新的时间、台词或素材；完成后才将修改与聊天记录一起保存。点击「停止」会撤回本次未保存的预览。重新开始一轮游玩会同时重置进度、日记和本次对话。
+
+## 编排 CG 和多人立绘
+
+在「场景库 → 舞台画面 → 画面模式」选择「整张 CG」或「背景 + 角色立绘」。事件 CG 独占舞台美术层，分层场景在背景上按从左到右的出场顺序摆放角色。两种模式分别保存默认图和分时段图片，可以随时切换。
+
+在「角色卡 → 角色立绘 → 立绘类型」选择静态图片、动态 GIF 或 Live2D 模型。图片和 GIF 支持文件上传及 URL。Live2D 支持 Cubism 3/4 的 `.model3.json` 入口，可粘贴模型地址，或点击「导入模型目录」选中包含入口、`.moc3`、纹理和动作文件的目录。模型包按原有相对路径存入 SQLite。点击「预览模型」检查后保存角色卡。GIF 和 Live2D 都可以配置备用静态图。
+
+Live2D 使用 WebGL，按需加载 Cubism Core。在线使用默认的官方托管 Core。离线使用时，可将官方 SDK 中的 `live2dcubismcore.min.js` 放到 `apps/web/public/live2d/`，若使用生产前端需要重新构建。远程模型的入口、纹理和动作都需要允许浏览器跨域读取。[Live2D 官方 Web SDK](https://www.live2d.com/en/sdk/download/web/)
+
+在分层场景的「出场角色」中添加、排列角色。「按出场顺序同屏」会同时呈现演员，并突出当前发言者；「按对白轮流展示」只显示当句角色。对白可按角色 ID 绑定，即使发言栏显示别名也能定位到正确的立绘。旁白沿用上一位在场发言者，场景开头默认使用队首角色。
+
+《雾岛来信》的开场月台使用事件 CG，选择「接过她手中的信」进入双人同屏的值班室，再选择「带着车票去海边」即可体验轮流出场。
 
 ## 接入语言模型
 
@@ -84,11 +96,11 @@ bun run start
 { "url": "http://127.0.0.1:8000/images/station.webp" }
 ```
 
-在角色或场景中填写画面提示词，点「调用生图接口」即可替换对应图片。「AI 设计角色立绘」或「AI 设计场景背景」会先调用语言模型，已配置生图服务时也会生成图片。仅配置文本模型时可保存提示词，之后再绘制。
+在角色或场景中填写画面提示词，点击相应的生成按钮即可更新静态立绘、背景或事件 CG。GIF 和 Live2D 角色的生图结果写入备用静态图。「AI 设计角色立绘」或「AI 设计场景背景」会先调用语言模型，已配置生图服务时也会生成图片。仅配置文本模型时可保存提示词，之后再绘制。
 
 ## 数据与开发
 
-项目采用 Bun workspaces。后端默认监听 `127.0.0.1:3001`，可用 `HOST` 和 `PORT` 调整。作品、上传的图片、试玩进度、模型配置与保存的 API 密钥位于 `data/studio.sqlite`。可用 `DATA_DIR` 指定数据目录。备份或迁移时请先停止服务，再复制整个数据目录。
+项目采用 Bun workspaces。后端默认监听 `127.0.0.1:3001`，可用 `HOST` 和 `PORT` 调整。作品、上传的图片与 Live2D 模型包、试玩进度、模型配置与保存的 API 密钥位于 `data/studio.sqlite`。可用 `DATA_DIR` 指定数据目录。备份或迁移时请先停止服务，再复制整个数据目录。
 
 | 路径 | 内容 |
 | --- | --- |
@@ -119,5 +131,13 @@ bun run start
 **海堤**
 
 > Widescreen 2.35:1 cinematic hand-painted background for an original Japanese visual novel. A quiet summer island seawall looking along a wet path towards a small solitary lighthouse and a vast violet-blue evening sea, at dusk after a rainstorm. On the right foreground white hydrangeas and wet grasses. Dramatic massive lavender and apricot clouds catch the last light. Subtle electric wires cross top of picture entering from left. Indigos, luminous painterly periwinkle, blue and rose with golden sunset horizon. Fine intricately detailed Japanese anime background, beautiful classic painted film background. No people, text or interface.
+
+**分层立绘**
+
+值班室和海岸使用内置 ImageGen 生成的两张透明 WebP。[星野澪](apps/web/public/art/mio-standing.webp) · [桐生站长](apps/web/public/art/keeper-standing.webp)
+
+> Use the supplied reference for the identity and art style of Mio. Make a polished Japanese visual novel standing character sprite of this same silver-lavender-haired young adult woman in a navy sailor-collar jacket, crimson ribbon and dark pleated skirt, gently holding a sealed cream envelope at chest height. Looking slightly towards the right. Show all of head, hair, arms, both hands and body down to mid thigh. Fine anime ink lines, layered cool violet and warm neutral shading. Tall portrait composition closely fitting the figure. Real alpha transparency around the entire figure, no visible background, no text, no frame, no cast shadow.
+
+> Create one transparent standing character sprite for an original quiet Japanese coastal railway visual novel. A kind middle-aged Japanese male stationmaster with short dark hair, thin round glasses, a weathered navy peaked railway cap with brass insignia, neat slate-blue uniform jacket and a cream shirt, holding an open letter ledger with both hands. Head turned slightly left as if talking to a visitor. Fine restrained Japanese anime linework, painterly light and subtle lilac dusk reflections, fully readable face. Tall portrait composition from entire head to mid thigh, fully inside frame, exact transparent alpha around character. No background, text, pedestal or cast shadow.
 
 </details>

@@ -187,14 +187,19 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
         }),
       }),
       renderImage: tool({
-        description: '根据已保存的提示词实际生成或修改角色立绘、场景背景。',
+        description: '根据已保存的提示词生成静态立绘或当前模式的场景画面。GIF 和 Live2D 角色只更新静态备用图。',
         inputSchema: z.object({ kind: z.enum(['portrait', 'background']), id: nonempty }),
         execute: ({ kind, id }) => execute('renderImage', async () => {
           const phase = stage && kind === 'background' && id === draft.play?.sceneId
             ? getGameTime(getCurrentMinutes(draft)).phase : undefined
           await renderArt(draft, kind, id, settings, signal, phase)
-          const label = kind === 'portrait' ? `生成「${existing(draft.characters, id)!.name}」立绘` : `生成「${existing(draft.scenes, id)!.title}」背景`
-          return { id, label, changed: true }
+          if (kind === 'portrait') {
+            const character = existing(draft.characters, id)!
+            const asset = character.portraitType === 'gif' || character.portraitType === 'live2d' ? '备用静态立绘' : '立绘'
+            return { id, label: `生成「${character.name}」${asset}`, changed: true }
+          }
+          const scene = existing(draft.scenes, id)!
+          return { id, label: `生成「${scene.title}」${scene.visualMode === 'cg' ? '事件 CG' : '背景'}`, changed: true }
         }),
       }),
       ...(stage && {

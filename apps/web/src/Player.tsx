@@ -4,6 +4,7 @@ import { getCurrentMinutes, getGameTime, type Project, type Settings, type Stage
 import { api } from './api'
 import Dialog from './Dialog'
 import StageChat from './StageChat'
+import StageArt from './StageArt'
 import './stage.css'
 
 type Props = {
@@ -48,11 +49,8 @@ export default function Player({ project, onProject, model, onOpenSettings, exit
   const lineIndex = Math.max(0, Math.min(lastIndex, lines.length - 1))
   const savedLineIndex = Math.max(0, Math.min(lastIndex, (savedTurn?.dialogue.length ?? 0) - 1))
   const line = lines[lineIndex]
-  const sprite = preview ? preview.portrait : project.characters.find(character => character.id === scene?.portraitCharacterId)
   const time = getGameTime(preview?.turn.timeMinutes ?? getCurrentMinutes(project))
   const PhaseIcon = phaseIcons[time.phase]
-  const phaseImage = scene?.phaseBackgrounds?.[time.phase]
-  const image = phaseImage || scene?.backgroundUrl
 
   const [panel, setPanel] = useState<Panel | null>(null)
   const [busy, setBusy] = useState<Action | null>(null)
@@ -160,13 +158,9 @@ export default function Player({ project, onProject, model, onOpenSettings, exit
     <button type="button" aria-label="关闭错误提示" onClick={() => setError('')}><X size={14} /></button>
   </div>
 
-  return <main className="vn-stage" data-phase={time.phase} data-phase-image={Boolean(phaseImage)} data-chat-open={panel === 'chat'} aria-label="剧情舞台">
-    <div className="vn-art" aria-hidden="true">
-      {image && <img className="vn-background" src={image} alt="" />}
-      {sprite?.portraitUrl && <img className="vn-sprite" src={sprite.portraitUrl} alt="" />}
-      <div className="vn-atmosphere" />
-      <div className="vn-scrim" />
-    </div>
+  return <main className="vn-stage" data-phase={time.phase} data-chat-open={panel === 'chat'} aria-label="剧情舞台">
+    <StageArt scene={scene} phase={time.phase} dialogue={lines} lineIndex={lineIndex}
+      characters={project.characters} previewCast={preview?.cast ?? (preview?.portrait ? [preview.portrait] : undefined)}/>
 
     <div className="vn-ui" inert={panel === 'chat'}>
       <header className="vn-hud">
@@ -243,11 +237,14 @@ export default function Player({ project, onProject, model, onOpenSettings, exit
 
     {panel === 'restart' && <Dialog title="选择起始场景" close={() => setPanel(null)}>
       {active && <p className="vn-modal-note">重新开始会替换当前的试玩进度和剧情日记。</p>}
-      <div className="vn-scene-list">{project.scenes.map((entry, i) => <button key={entry.id} type="button" aria-pressed={startScene === entry.id} onClick={() => setStartScene(entry.id)} disabled={!!busy}>
-        {entry.backgroundUrl ? <img src={entry.backgroundUrl} alt="" /> : <span className="vn-scene-fallback">{padded(i + 1)}</span>}
-        <span><strong>{entry.title}</strong>{entry.location && <small>{entry.location}</small>}</span>
-        {entry.id === startScene && <Check size={17} />}
-      </button>)}</div>
+      <div className="vn-scene-list">{project.scenes.map((entry, i) => {
+        const thumbnail = entry.visualMode === 'cg' ? entry.cgUrl : entry.backgroundUrl
+        return <button key={entry.id} type="button" aria-pressed={startScene === entry.id} onClick={() => setStartScene(entry.id)} disabled={!!busy}>
+          {thumbnail ? <img src={thumbnail} alt="" /> : <span className="vn-scene-fallback">{padded(i + 1)}</span>}
+          <span><strong>{entry.title}</strong>{entry.location && <small>{entry.location}</small>}</span>
+          {entry.id === startScene && <Check size={17} />}
+        </button>
+      })}</div>
       {notice}
       <button className="vn-act vn-submit" disabled={!!busy || !startScene} onClick={() => act('start', { sceneId: startScene })}><Play size={15} />{busy ? '正在开始…' : '从此处开始'}</button>
     </Dialog>}
