@@ -4,6 +4,8 @@ export interface Character {
   description: string
   personality: string
   firstMessage: string
+  scenario?: string
+  dialogueExample?: string
   portraitPrompt: string
   portraitUrl: string
   source?: Record<string, unknown>
@@ -62,6 +64,7 @@ export interface ProjectSummary {
 
 export interface Project extends ProjectSummary {
   synopsis: string
+  worldview: string
   characters: Character[]
   lore: LoreEntry[]
   scenes: Scene[]
@@ -77,7 +80,7 @@ export interface Settings {
   hasApiKey: boolean
 }
 export type ItemKind = 'characters' | 'lore' | 'scenes'
-export type AIKind = 'character' | 'lore' | 'scene' | 'dialogue' | 'portrait' | 'background' | 'plot'
+export type AIKind = 'character' | 'lore' | 'scene' | 'dialogue' | 'portrait' | 'background' | 'plot' | 'worldview'
 export interface AIRequest {
   kind: AIKind
   itemId?: string

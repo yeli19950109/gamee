@@ -61,11 +61,14 @@ test('import accepts a multipart SillyTavern card and persists its embedded worl
   file.set('file', new File([JSON.stringify({
     spec: 'chara_card_v2', data: {
       name: '林檎', description: '钢琴师', first_mes: '听见了吗？',
+      scenario: '台风前夜，林檎在空旷的大厅里调琴。', mes_example: '「先别说话，听这一拍。」',
       character_book: { entries: [{ keys: ['钟楼'], content: '海边每夜响起的铃声。', enabled: true }] },
     },
   })], 'card.json', { type: 'application/json' }))
   const imported = await read<Project>(path + '/import', 'POST', file)
-  expect(imported.characters.at(-1)?.name).toBe('林檎')
+  expect(imported.characters.at(-1)).toMatchObject({
+    name: '林檎', scenario: '台风前夜，林檎在空旷的大厅里调琴。', dialogueExample: '「先别说话，听这一拍。」',
+  })
   expect(imported.lore.at(-1)?.content).toBe('海边每夜响起的铃声。')
   const bad = new FormData()
   bad.set('file', new File(['{}'], 'invalid.json'))
@@ -106,4 +109,32 @@ test('replaying a saved scene uses the new dialogue and clears a removed portrai
   const restarted = await read<Project>(path + '/play/start', 'POST', { sceneId: scene.id })
   expect(restarted.play?.history).toHaveLength(1)
   expect(restarted.play?.history[0]?.dialogue).toEqual(updatedScene.dialogue)
+})
+
+test('worldview patches and explicit character edits survive reopening a legacy project', async () => {
+  const { worldview, ...legacy } = createDemoProject()
+  const oldCard = legacy.characters[0]!
+  delete oldCard.scenario
+  delete oldCard.dialogueExample
+  oldCard.source = { spec: 'chara_card_v2', data: { scenario: '去年的站台', mes_example: '去年写的对白' } }
+  store.db.query('UPDATE projects SET document = ? WHERE id = ?').run(JSON.stringify(legacy), legacy.id)
+  const path = '/projects/' + legacy.id
+
+  const loaded = await read<Project>(path)
+  expect(loaded.worldview).toBe('')
+  expect(loaded.characters[0]).toMatchObject({ scenario: '去年的站台', dialogueExample: '去年写的对白' })
+  const updated = await read<Project>(path, 'PATCH', { worldview: '信件只能在退潮时寄出。' })
+  expect(updated.synopsis).toBe(legacy.synopsis)
+  expect(updated.worldview).toBe('信件只能在退潮时寄出。')
+  const renamed = await read<Project>(path, 'PATCH', { title: '潮汐来信' })
+  expect(renamed.worldview).toBe(updated.worldview)
+  await read(path, 'PATCH', { worldview: '' })
+
+  const item = { ...loaded.characters[0], scenario: '', dialogueExample: '“潮退了。”' }
+  await read(path + '/items/characters/' + item.id, 'PUT', { item })
+  const reopened = await read<Project>(path)
+  expect(reopened.worldview).toBe('')
+  expect(reopened.characters[0]).toMatchObject({
+    scenario: '', dialogueExample: '“潮退了。”', source: oldCard.source,
+  })
 })

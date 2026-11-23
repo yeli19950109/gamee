@@ -6,7 +6,7 @@ const value = t.String({ minLength: 1 })
 
 const character = t.Object({
   id: value, name: value, description: string, personality: string, firstMessage: string,
-  portraitPrompt: string, portraitUrl: string, source,
+  scenario: t.Optional(string), dialogueExample: t.Optional(string), portraitPrompt: string, portraitUrl: string, source,
 })
 const lore = t.Object({ id: value, title: value, keys: t.Array(string), content: string, enabled: t.Boolean(), source })
 const scene = t.Object({
@@ -23,7 +23,7 @@ export const itemBody = t.Object({ item: t.Union([character, lore, scene]) })
 export const aiBody = t.Object({
   kind: t.Union([
     t.Literal('character'), t.Literal('lore'), t.Literal('scene'), t.Literal('dialogue'),
-    t.Literal('portrait'), t.Literal('background'), t.Literal('plot'),
+    t.Literal('portrait'), t.Literal('background'), t.Literal('plot'), t.Literal('worldview'),
   ]), itemId: t.Optional(string), instruction: value,
 })
 export const settingsBody = t.Object({

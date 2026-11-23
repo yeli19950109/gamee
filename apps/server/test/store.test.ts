@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Project } from '@galgame/shared'
+import { createEmptyProject } from '@galgame/shared'
 import { StudioStore } from '../src/store'
 
 let directory: string
@@ -10,7 +10,7 @@ let store: StudioStore
 
 beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), 'galgame-db-'))
-  store = new StudioStore(join(directory, 'game.sqlite'), { id: 'one', title: '初稿' } as Project)
+  store = new StudioStore(join(directory, 'game.sqlite'), { ...createEmptyProject('初稿'), id: 'one' })
 })
 
 afterEach(() => {
@@ -33,7 +33,7 @@ test('a slow model response cannot overwrite an edit made while it was generatin
 test('the SQLite file restores the saved project on a new connection', async () => {
   await store.edit('one', project => ({ ...project, title: '修订稿' }))
   store.db.close()
-  store = new StudioStore(join(directory, 'game.sqlite'), { id: 'two' } as Project)
+  store = new StudioStore(join(directory, 'game.sqlite'), { ...createEmptyProject('另一作品'), id: 'two' })
   expect(store.read('one').project.title).toBe('修订稿')
   expect(() => store.read('two')).toThrow('找不到')
 })

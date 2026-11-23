@@ -2,7 +2,7 @@ import type { Character, Project, Scene } from './index'
 
 export function createEmptyProject(title: string): Project {
   return {
-    id: crypto.randomUUID(), title, synopsis: '', updatedAt: new Date().toISOString(),
+    id: crypto.randomUUID(), title, synopsis: '', worldview: '', updatedAt: new Date().toISOString(),
     characters: [], lore: [], scenes: [], play: null,
   }
 }
@@ -12,6 +12,8 @@ export function createDemoProject(): Project {
     id: 'mio', name: '星野澪', description: '雾岛车站的守信人。每逢夏末，她都会回到这座早已停运的车站，等一封没有寄件人的信。',
     personality: '温柔寡言，记得每一趟列车的时刻，却总是避开关于去年的问题。',
     firstMessage: '你也在等那班不会来的列车吗？',
+    scenario: '雾岛支线停运后，澪受托保管旧值班室里无人领取的信。',
+    dialogueExample: '「你记得那天的车次？」澪把信翻过来：「车次我都记得。你问的是哪一天？」',
     portraitPrompt: '银紫色长发，浅紫眼睛，深蓝水手领外套，酒红色丝带。手中握着一封泛黄的信，夕照勾亮发梢。',
     portraitUrl: '/art/mio.webp',
   }
@@ -53,6 +55,7 @@ export function createDemoProject(): Project {
   return {
     ...createEmptyProject('雾岛来信'), id: 'kirishima-letters',
     synopsis: '夏末，一封署着你名字的旧信把你带回雾岛。停运的车站、守信的少女，还有一段被潮声掩埋的约定。',
+    worldview: '雾岛是一座靠支线铁路与外界往来的海岛。自从末班车停开，旧值班室仍会收到邮戳日期晚一天的信。岛上的人把无法当面说出口的话留在信里。',
     characters: [mio], scenes,
     lore: [
       { id: 'station', title: '雾岛车站', keys: ['车站', '月台', '列车'], content: '雾岛支线在去年夏末停运。月台上的钟仍停在末班车离开的十七点四十六分。', enabled: true },

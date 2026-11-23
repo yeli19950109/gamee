@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { Project } from '@galgame/shared'
 import { HttpError } from './errors'
+import { withCardDetails } from './imports'
 
 type ProjectRow = { document: string; revision: number }
 
@@ -35,7 +36,10 @@ export class StudioStore {
       'SELECT document, revision FROM projects WHERE id = ?',
     ).get(id)
     if (!row) throw new HttpError(404, '找不到这个作品')
-    return { project: JSON.parse(row.document) as Project, revision: row.revision }
+    const project = JSON.parse(row.document) as Project
+    project.worldview ??= ''
+    project.characters = project.characters.map(withCardDetails)
+    return { project, revision: row.revision }
   }
 
   async edit(id: string, change: (project: Project) => Project | Promise<Project>) {

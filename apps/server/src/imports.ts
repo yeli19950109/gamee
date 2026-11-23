@@ -81,6 +81,17 @@ function importEntries(book: JsonRecord): LoreEntry[] {
   })
 }
 
+/** Older projects kept these two editable fields only in the original Tavern card. */
+export function withCardDetails(character: Character): Character {
+  const source = character.source
+  const data = isRecord(source?.data) ? source.data : source
+  return {
+    ...character,
+    scenario: character.scenario ?? text(data?.scenario),
+    dialogueExample: character.dialogueExample ?? text(data?.mes_example),
+  }
+}
+
 export async function importFile(project: Project, file: File): Promise<Project> {
   const bytes = Buffer.from(await file.arrayBuffer())
   const isPng = bytes.subarray(0, pngSignature.length).equals(pngSignature)
@@ -106,7 +117,7 @@ export async function importFile(project: Project, file: File): Promise<Project>
   const embedded = isRecord(data.character_book) ? importEntries(data.character_book) : []
   return {
     ...project,
-    characters: [...project.characters, character],
+    characters: [...project.characters, withCardDetails(character)],
     lore: [...project.lore, ...embedded],
   }
 }

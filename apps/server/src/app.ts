@@ -41,8 +41,9 @@ export function createApp(store: StudioStore) {
         project.title = body.title.trim()
       }
       if (body.synopsis !== undefined) project.synopsis = body.synopsis
+      if (body.worldview !== undefined) project.worldview = body.worldview
       return project
-    }), { body: t.Object({ title: t.Optional(t.String()), synopsis: t.Optional(t.String()) }) })
+    }), { body: t.Object({ title: t.Optional(t.String()), synopsis: t.Optional(t.String()), worldview: t.Optional(t.String()) }) })
     .put('/api/projects/:id/items/:kind/:itemId', ({ params, body }) =>
       store.edit(params.id, project => putItem(project, params.kind, params.itemId, body.item)),
     { params: itemParams, body: itemBody })
