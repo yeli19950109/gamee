@@ -1,9 +1,10 @@
 import type { Character, Project, Scene } from './index'
+import { DEFAULT_TIME_SETTINGS } from './time'
 
 export function createEmptyProject(title: string): Project {
   return {
     id: crypto.randomUUID(), title, synopsis: '', worldview: '', updatedAt: new Date().toISOString(),
-    characters: [], lore: [], scenes: [], play: null,
+    timeSettings: { ...DEFAULT_TIME_SETTINGS }, characters: [], lore: [], scenes: [], play: null,
   }
 }
 
@@ -21,7 +22,7 @@ export function createDemoProject(): Project {
     {
       id: 'platform', title: '暮色中的站台', location: '雾岛车站 · 月台',
       summary: '阵雨刚停，空荡的月台上站着一位银发少女。她手里的信封，写着你的名字。',
-      backgroundUrl: '/art/platform.webp', backgroundPrompt: '海边小站的黄昏，积水里映着晚霞，提灯初亮。银发少女握着信，回头望向来客。',
+      backgroundUrl: '/art/platform.webp', phaseBackgrounds: { night: '/art/platform-night.webp' }, backgroundPrompt: '海边小站的黄昏，积水里映着晚霞，提灯初亮。银发少女握着信，回头望向来客。',
       dialogue: [{ speaker: mio.name, text: mio.firstMessage }, { speaker: mio.name, text: '这封信在这里等了整整一个夏天。我想，现在可以把它交给你了。' }],
       choices: [
         { text: '接过她手中的信', targetSceneId: 'archive' },
@@ -39,7 +40,7 @@ export function createDemoProject(): Project {
     {
       id: 'promise', title: '未说出口的约定', location: '雾岛车站 · 月台',
       summary: '澪将信封翻过来。背面是两个人画下的小灯塔，约好最后一班车开走也不会熄灯。',
-      backgroundUrl: '/art/platform.webp', backgroundPrompt: '海边站台的最后一抹晚霞，银发少女低头看着信封背面。',
+      backgroundUrl: '/art/platform.webp', phaseBackgrounds: { night: '/art/platform-night.webp' }, backgroundPrompt: '海边站台的最后一抹晚霞，银发少女低头看着信封背面。',
       dialogue: [{ speaker: mio.name, text: '等一个说好会回来的人。以前他总说，只要灯塔还亮着，就不会找不到路。' }],
       choices: [{ text: '陪她去灯塔', targetSceneId: 'coast' }, { text: '一起拆开那封旧信', targetSceneId: 'archive' }],
     },
@@ -62,7 +63,7 @@ export function createDemoProject(): Project {
       { id: 'letters', title: '没有寄件人的信', keys: ['信封', '邮戳', '约定'], content: '旧值班室保存着一摞没有寄件人的信。每一封都夹着车票，邮戳比收到信的日子晚一天。', enabled: true },
     ],
     play: {
-      sceneId: first.id, history: [{ sceneId: first.id, title: first.title, location: first.location, dialogue: first.dialogue, input: '' }],
+      sceneId: first.id, history: [{ sceneId: first.id, title: first.title, location: first.location, dialogue: first.dialogue, input: '', timeMinutes: DEFAULT_TIME_SETTINGS.startMinutes }],
       choices: first.choices,
     },
   }

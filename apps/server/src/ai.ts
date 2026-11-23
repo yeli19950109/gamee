@@ -4,7 +4,7 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { generateText, Output } from 'ai'
 import { z } from 'zod'
-import type { AIRequest, Character, Choice, LoreEntry, Project, Scene, Turn } from '@galgame/shared'
+import { DEFAULT_TIME_SETTINGS, getCurrentMinutes, getGameTime, getNextMinutes, type AIRequest, type Character, type Choice, type LoreEntry, type Project, type Scene, type Turn } from '@galgame/shared'
 import { HttpError } from './errors'
 import { generateImage } from './images'
 import type { ServerSettings } from './settings'
@@ -100,7 +100,7 @@ function characterContext(character: Character) {
 }
 
 function sceneContext(scene: Scene) {
-  const { backgroundUrl: _art, ...context } = scene
+  const { backgroundUrl: _art, phaseBackgrounds: _phaseArt, ...context } = scene
   return context
 }
 
@@ -231,6 +231,8 @@ function playContext(project: Project, input: string) {
     lore: lore.map(bookContext),
     locations: project.scenes.map(({ id, title, location, summary }) => ({ id, title, location, summary })),
     currentScene: current && sceneContext(current),
+    currentTime: getGameTime(getCurrentMinutes(project)),
+    minutesPerTurn: (project.timeSettings ?? DEFAULT_TIME_SETTINGS).minutesPerTurn,
     history: play.history,
     previousChoices: play.choices.map(choice => choice.text),
     playerInput: input,
@@ -244,17 +246,17 @@ export async function generateChoices(project: Project, settings: ServerSettings
   return choices.map(text => ({ text }))
 }
 
-export async function generateNext(project: Project, input: string, settings: ServerSettings): Promise<{ turn: Turn; choices: Choice[] }> {
-  const context = playContext(project, input)
+export async function generateNext(project: Project, input: string, settings: ServerSettings, timeMinutes = getNextMinutes(project)): Promise<{ turn: Turn; choices: Choice[] }> {
+  const context = { ...playContext(project, input), arrivalTime: getGameTime(timeMinutes) }
   const schema = z.object({
     sceneId: z.string().describe('可最贴切呈现新剧情的已有场景 ID'),
     title: requiredText, location: z.string(), dialogue, choices: playChoices,
   })
   const next = await generate(settings, schema,
-    `让玩家的行动产生可见的后果，续写一段新剧情（2 至 5 句对白或旁白），并提供三个接下来的行动方向。\n${JSON.stringify(context)}`)
+    `依据 currentTime 与 arrivalTime 推进剧情，使场景光线与时段相符。让玩家的行动产生可见的后果，续写一段新剧情（2 至 5 句对白或旁白），并提供三个接下来的行动方向。\n${JSON.stringify(context)}`)
   const sceneId = project.scenes.find(scene => scene.id === next.sceneId)?.id ?? project.play!.sceneId
   return {
-    turn: { sceneId, title: next.title, location: next.location, dialogue: next.dialogue, input },
+    turn: { sceneId, title: next.title, location: next.location, dialogue: next.dialogue, input, timeMinutes },
     choices: next.choices.map(text => ({ text })),
   }
 }

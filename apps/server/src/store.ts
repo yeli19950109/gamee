@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
-import type { Project } from '@galgame/shared'
+import { restoreGameTime, type Project } from '@galgame/shared'
 import { HttpError } from './errors'
 import { withCardDetails } from './imports'
 
@@ -37,6 +37,7 @@ export class StudioStore {
     ).get(id)
     if (!row) throw new HttpError(404, '找不到这个作品')
     const project = JSON.parse(row.document) as Project
+    restoreGameTime(project)
     project.worldview ??= ''
     project.characters = project.characters.map(withCardDetails)
     return { project, revision: row.revision }

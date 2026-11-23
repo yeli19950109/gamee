@@ -1,11 +1,14 @@
 import { isDeepStrictEqual } from 'node:util'
 import { stepCountIs, tool, ToolLoopAgent } from 'ai'
 import { z } from 'zod'
-import type { AgentResult, AgentStep, Character, ItemKind, LoreEntry, Project, Scene } from '@galgame/shared'
+import { getCurrentMinutes, getGameTime, type AgentResult, type AgentStep, type Character, type Choice, type ItemKind, type LoreEntry, type Project, type Scene, type StagePreview } from '@galgame/shared'
 import { languageModel } from './ai'
 import { HttpError } from './errors'
 import { putItem, renderArt } from './items'
+import { generateImage } from './images'
+import { setGameTime } from './play'
 import type { ServerSettings } from './settings'
+import { editCurrentTurn, stageContext, stagePreview } from './stage-context'
 
 const maxSteps = 12
 const text = z.string()
@@ -30,16 +33,24 @@ function inspect(project: Project) {
     id: project.id, title: project.title, worldview: project.worldview, synopsis: project.synopsis,
     characters: project.characters.map(({ portraitUrl, source: _source, ...fields }) => ({ ...fields, hasPortrait: !!portraitUrl })),
     lore: project.lore.map(({ source: _source, ...fields }) => fields),
-    scenes: project.scenes.map(({ backgroundUrl, ...fields }) => ({ ...fields, hasBackground: !!backgroundUrl })),
+    scenes: project.scenes.map(({ backgroundUrl, phaseBackgrounds, ...fields }) => ({
+      ...fields, hasBackground: !!backgroundUrl, backgroundPhases: Object.keys(phaseBackgrounds ?? {}),
+    })),
   }
 }
 
-export async function runAuthorAgent(project: Project, instruction: string, settings: ServerSettings, signal?: AbortSignal): Promise<AgentResult> {
+interface StageMode {
+  lineIndex: number
+  onStep: (step: AgentStep, preview?: StagePreview) => void
+}
+
+export async function runAuthorAgent(project: Project, instruction: string, settings: ServerSettings, signal?: AbortSignal, stage?: StageMode): Promise<AgentResult> {
   const model = languageModel(settings)
   const draft = structuredClone(project)
   const steps: AgentStep[] = []
   const failures: { tool: string; message: string }[] = []
   let queue = Promise.resolve()
+  let previousPreview = stage && stagePreview(draft)
 
   // The SDK can execute a batch concurrently. Let reads and writes see a single ordered draft.
   function execute<T extends { label: string; changed: boolean }>(name: string, action: () => T | Promise<T>) {
@@ -47,7 +58,13 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
       signal?.throwIfAborted()
       const receipt = await action()
       signal?.throwIfAborted()
-      steps.push({ tool: name, label: receipt.label, changed: receipt.changed })
+      const step = { tool: name, label: receipt.label, changed: receipt.changed }
+      steps.push(step)
+      if (stage) {
+        const next = receipt.changed ? stagePreview(draft) : previousPreview
+        stage.onStep(step, isDeepStrictEqual(previousPreview, next) ? undefined : next)
+        previousPreview = next
+      }
       return receipt
     })
     queue = result.then(() => {}, () => {})
@@ -59,6 +76,14 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
     return settings.provider === 'compatible' ? field.nullish() : field.nullable()
   }
   const id = editable(nonempty).describe('新建时为 null，修改时填写素材 ID')
+  const lines = editable(z.array(z.object({ speaker: text, text: nonempty })))
+  const options = editable(z.array(z.object({ text: nonempty, targetSceneId: editable(nonempty).describe('指向已有场景的 ID，AI 自由续写用 null') })))
+  function resolveChoices(choices: z.infer<typeof options>): Choice[] | undefined {
+    return choices?.map(({ text, targetSceneId }) => {
+      if (targetSceneId) existing(draft.scenes, targetSceneId)
+      return targetSceneId ? { text, targetSceneId } : { text }
+    })
+  }
   function save(kind: ItemKind, category: string, before: Item | undefined, item: Item) {
     const title = 'name' in item ? item.name : item.title
     if (!title.trim()) throw new Error(`请填写${category}名称`)
@@ -72,7 +97,10 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
     model,
     instructions: [
       '你是视觉小说创作工作台的编剧助手。根据作者要求，亲自使用工具读取或编辑当前作品，并依据工具结果决定下一步。',
-      '先用 inspectProject 获取设定、素材与 ID。新建素材时 id 传 null，后续引用必须使用工具返回的真实 ID。修改时无关字段传 null。',
+      stage
+        ? '正在与试玩舞台上的作者多轮交谈。依据舞台资料可直接回答普通问题；需要额外资料时用 inspectProject，要求修改时实际调用工具。用 writeCurrentLine 改当前这句，writeCurrentTurn 调整这一回合，作者要求改剧本时用 writeScene。setStageTime 设置存档中的故事时间。'
+        : '先用 inspectProject 获取设定、素材与 ID。',
+      '新建素材时 id 传 null，后续引用必须使用工具返回的真实 ID。修改时无关字段传 null。',
       '工具报错时核对资料并用同一工具修正。只在作者要求出图且生图服务已连接时调用 renderImage。已要求实际出图但服务不可用时明确说明。',
       '完成后停止调用工具，用简短中文交代实际结果。只读任务基于实际查询作答。不要声称执行了未调用的工具。',
       `生图服务：${settings.imageEndpoint ? '已连接' : '未配置'}。`,
@@ -82,7 +110,9 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
       inspectProject: tool({
         description: '读取当前作品草稿，包含所有角色、世界书条目、场景、对话、选项和素材 ID。',
         inputSchema: z.object({}),
-        execute: () => execute('inspectProject', () => ({ ...inspect(draft), label: '读取作品草稿', changed: false })),
+        execute: () => execute('inspectProject', () => ({
+          ...inspect(draft), currentStage: stage && stageContext(draft, stage.lineIndex), label: '读取作品草稿', changed: false,
+        })),
       }),
       writeProject: tool({
         description: '写入指定的作品名、世界观或剧情大纲。',
@@ -122,8 +152,7 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
         inputSchema: z.object({
           id, title: editable(nonempty), location: editable(text), summary: editable(text), backgroundPrompt: editable(text),
           portraitCharacterId: editable(text),
-          dialogue: editable(z.array(z.object({ speaker: text, text: nonempty }))),
-          choices: editable(z.array(z.object({ text: nonempty, targetSceneId: editable(nonempty).describe('指向已有场景的 ID，AI 自由续写用 null') }))),
+          dialogue: lines, choices: options,
         }),
         execute: ({ id, choices, ...changes }) => execute('writeScene', () => {
           const before = existing(draft.scenes, id)
@@ -132,20 +161,68 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
             id: crypto.randomUUID(), title: '', location: '', summary: '', backgroundUrl: '', backgroundPrompt: '', dialogue: [], choices: [],
           }, changes)
           if (changes.portraitCharacterId === '') delete scene.portraitCharacterId
-          if (choices) scene.choices = choices.map(({ text, targetSceneId }) => {
-            if (targetSceneId) existing(draft.scenes, targetSceneId)
-            return targetSceneId ? { text, targetSceneId } : { text }
-          })
-          return save('scenes', '场景', before, scene)
+          const resolved = resolveChoices(choices)
+          if (resolved) scene.choices = resolved
+          const receipt = save('scenes', '场景', before, scene)
+          if (stage && scene.id === draft.play?.sceneId) {
+            const synced = editCurrentTurn(draft, { title: changes.title, location: changes.location, dialogue: changes.dialogue, choices: resolved })
+            if (synced && !receipt.changed) return { ...receipt, changed: true, label: '同步当前舞台内容' }
+          }
+          return receipt
         }),
       }),
       renderImage: tool({
         description: '根据已保存的提示词实际生成或修改角色立绘、场景背景。',
         inputSchema: z.object({ kind: z.enum(['portrait', 'background']), id: nonempty }),
         execute: ({ kind, id }) => execute('renderImage', async () => {
-          await renderArt(draft, kind, id, settings, signal)
+          const scene = stage && kind === 'background' && draft.play?.sceneId === id ? existing(draft.scenes, id) : undefined
+          const phase = getGameTime(getCurrentMinutes(draft)).phase
+          const referenceUrl = scene?.phaseBackgrounds?.[phase]
+          if (scene && referenceUrl) {
+            if (!scene.backgroundPrompt.trim()) throw new Error('请先填写背景提示词')
+            const url = await generateImage({ kind, prompt: scene.backgroundPrompt, referenceUrl }, settings, signal)
+            scene.phaseBackgrounds = { ...scene.phaseBackgrounds, [phase]: url }
+          } else await renderArt(draft, kind, id, settings, signal)
           const label = kind === 'portrait' ? `生成「${existing(draft.characters, id)!.name}」立绘` : `生成「${existing(draft.scenes, id)!.title}」背景`
           return { id, label, changed: true }
+        }),
+      }),
+      ...(stage && {
+        writeCurrentLine: tool({
+          description: '只修改玩家眼前这一句对白的内容或说话人，保留本回合其他台词与原剧本。',
+          inputSchema: z.object({ speaker: editable(text), text: editable(nonempty) }),
+          execute: ({ speaker, text }) => execute('writeCurrentLine', () => {
+            const turn = draft.play!.history.at(-1)!
+            const index = Math.min(stage.lineIndex, Math.max(0, turn.dialogue.length - 1))
+            const dialogue = [...turn.dialogue]
+            const content = text ?? dialogue[index]?.text
+            if (!content) throw new Error('请填写这一句对白')
+            dialogue[index] = { text: content, speaker: speaker ?? dialogue[index]?.speaker ?? '旁白' }
+            const changed = editCurrentTurn(draft, { dialogue })
+            return { id: turn.sceneId, label: `调整当前回合第 ${index + 1} 句对白`, changed }
+          }),
+        }),
+        writeCurrentTurn: tool({
+          description: '仅更新当前试玩回合的标题、地点、对白和选项。sceneId 可切换画面使用的已有场景。保留剧本与历史回合。',
+          inputSchema: z.object({ sceneId: editable(nonempty), title: editable(nonempty), location: editable(text), dialogue: lines, choices: options }),
+          execute: ({ choices, ...fields }) => execute('writeCurrentTurn', () => {
+            const changed = editCurrentTurn(draft, { ...fields, choices: resolveChoices(choices) })
+            return { id: draft.play!.sceneId, label: changed ? '调整当前舞台回合' : '保留当前舞台回合', changed }
+          }),
+        }),
+        setStageTime: tool({
+          description: '立即设置当前回合的故事时间。day 从 1 起算，hour 为 0–23，minute 为 0–59。',
+          inputSchema: z.object({
+            day: z.number().refine(n => Number.isSafeInteger(n) && n >= 1, '天数须为正整数'),
+            hour: z.number().refine(n => Number.isInteger(n) && n >= 0 && n < 24, '小时范围为 0–23'),
+            minute: z.number().refine(n => Number.isInteger(n) && n >= 0 && n < 60, '分钟范围为 0–59'),
+          }),
+          execute: ({ day, hour, minute }) => execute('setStageTime', () => {
+            const minutes = (day - 1) * 1440 + hour * 60 + minute
+            const changed = minutes !== getCurrentMinutes(draft)
+            setGameTime(draft, minutes)
+            return { id: draft.play!.sceneId, label: `设置时间为第 ${day} 天 ${getGameTime(minutes).clock}`, changed }
+          }),
         }),
       }),
     },
@@ -163,7 +240,15 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
       }
     },
   })
-  const result = await agent.generate({ prompt: instruction, abortSignal: signal })
+  const result = stage
+    ? await agent.generate({
+      messages: [
+        ...(draft.play?.directorChat ?? []).map(({ role, text }) => ({ role, content: text })),
+        { role: 'user', content: `当前舞台资料：${JSON.stringify(stageContext(draft, stage.lineIndex))}\n我的问题或指令：${instruction}` },
+      ],
+      abortSignal: signal,
+    })
+    : await agent.generate({ prompt: instruction, abortSignal: signal })
   signal?.throwIfAborted()
   if (failures.length) throw new HttpError(502, `工具 ${failures[0]!.tool} 执行失败：${failures[0]!.message}。本次修改未保存。`)
   if (result.toolCalls.length && result.steps.length >= maxSteps) {
@@ -172,6 +257,6 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
   if (result.finishReason !== 'stop' || result.toolCalls.length || !result.text.trim()) {
     throw new HttpError(502, '模型提前结束，本次修改未保存。请缩短任务或换用支持工具调用的模型。')
   }
-  if (!steps.length) throw new HttpError(422, '模型没有调用创作工具。请使用支持工具调用的模型后重试。')
+  if (!stage && !steps.length) throw new HttpError(422, '模型没有调用创作工具。请使用支持工具调用的模型后重试。')
   return { project: draft, summary: result.text.trim(), steps }
 }

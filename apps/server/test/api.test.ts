@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { createDemoProject, type Project, type Scene } from '@galgame/shared'
+import { createDemoProject, DEFAULT_TIME_SETTINGS, getCurrentMinutes, getGameTime, type Project, type Scene } from '@galgame/shared'
 import { createApp } from '../src/app'
 import { StudioStore } from '../src/store'
 
@@ -137,4 +137,49 @@ test('worldview patches and explicit character edits survive reopening a legacy 
   expect(reopened.characters[0]).toMatchObject({
     scenario: '', dialogueExample: '“潮退了。”', source: oldCard.source,
   })
+})
+
+test('the game clock advances only on actions, crosses midnight, and preserves earlier timestamps on a jump', async () => {
+  const demo = createDemoProject()
+  const path = '/projects/' + demo.id
+  const configure = (startMinutes: number, minutesPerTurn: number) =>
+    read<Project>(path, 'PATCH', { timeSettings: { startMinutes, minutesPerTurn } })
+  const configured = await configure(1430, 20)
+  expect(getCurrentMinutes(configured)).toBe(DEFAULT_TIME_SETTINGS.startMinutes)
+  const started = await read<Project>(path + '/play/start', 'POST', { sceneId: 'platform' })
+  expect(getGameTime(getCurrentMinutes(started))).toMatchObject({ day: 1, clock: '23:50', phase: 'night' })
+  const next = await read<Project>(path + '/play/advance', 'POST', { input: started.play!.choices[0]!.text })
+  expect(next.play?.sceneId).toBe('archive')
+  expect(getGameTime(getCurrentMinutes(next))).toMatchObject({ day: 2, clock: '00:10' })
+  const redraw = await read<Project>(path + '/play/choices', 'POST', {})
+  expect(redraw.play?.history).toEqual(next.play?.history)
+  const custom = await read<Project>(path + '/play/advance', 'POST', { input: '向钟楼张望' })
+  expect(getCurrentMinutes(custom)).toBe(1470)
+  const jumped = await read<Project>(path + '/play/time', 'POST', { timeMinutes: 1770 })
+  expect(jumped.play?.history.map(turn => turn.timeMinutes)).toEqual([1430, 1450, 1770])
+  expect(getGameTime(getCurrentMinutes(await read<Project>(path)))).toMatchObject({ day: 2, clock: '05:30', phase: 'dawn' })
+  await configure(660, 0)
+  const paused = await read<Project>(path + '/play/advance', 'POST', { input: '轻声问候' })
+  expect(getCurrentMinutes(paused)).toBe(1770)
+  const restarted = await read<Project>(path + '/play/start', 'POST', {})
+  expect(getGameTime(getCurrentMinutes(restarted))).toMatchObject({ day: 1, clock: '11:00', phase: 'day' })
+})
+
+test('legacy saves fill missing timestamps from the last recorded turn before applying new settings', async () => {
+  const legacy = createDemoProject()
+  delete legacy.timeSettings
+  const play = legacy.play!
+  const opening = play.history[0]!
+  delete opening.timeMinutes
+  play.history = [opening, { ...opening }, { ...opening, timeMinutes: 1800 }, { ...opening }]
+  store.db.query('UPDATE projects SET document = ? WHERE id = ?').run(JSON.stringify(legacy), legacy.id)
+  const path = '/projects/' + legacy.id
+  const updated = await read<Project>(path, 'PATCH', { timeSettings: { startMinutes: 0, minutesPerTurn: 15 } })
+  expect(updated.play?.history.map(turn => turn.timeMinutes)).toEqual([1050, 1080, 1800, 1830])
+  const saved = await read<Project>(path)
+  expect(getCurrentMinutes(saved)).toBe(1830)
+  expect(getGameTime(saved.play!.history[0]!.timeMinutes!)).toMatchObject({ phase: 'dusk', clock: '17:30' })
+  const scene = { ...saved.scenes[0]!, phaseBackgrounds: { dawn: '/sunrise.png', night: '/stars.png' } }
+  await read(path + '/items/scenes/' + scene.id, 'PUT', { item: scene })
+  expect((await read<Project>(path)).scenes[0]!.phaseBackgrounds).toEqual(scene.phaseBackgrounds)
 })

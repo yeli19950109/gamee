@@ -12,6 +12,7 @@ const lore = t.Object({ id: value, title: value, keys: t.Array(string), content:
 const scene = t.Object({
   id: value, title: value, location: string, summary: string,
   backgroundPrompt: string, backgroundUrl: string, portraitCharacterId: t.Optional(string),
+  phaseBackgrounds: t.Optional(t.Object({ dawn: t.Optional(string), day: t.Optional(string), dusk: t.Optional(string), night: t.Optional(string) })),
   dialogue: t.Array(t.Object({ speaker: string, text: string })),
   choices: t.Array(t.Object({ text: value, targetSceneId: t.Optional(string) })),
 })

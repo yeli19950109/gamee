@@ -1,11 +1,11 @@
-import type { Choice, PlayState, Project, Scene, Turn } from '@galgame/shared'
+import { DEFAULT_TIME_SETTINGS, getNextMinutes, type Choice, type PlayState, type Project, type Scene, type Turn } from '@galgame/shared'
 import { generateChoices, generateNext } from './ai'
 import { HttpError } from './errors'
 import type { ServerSettings } from './settings'
 
-function turnFromScene(scene: Scene, input: string): Turn {
+function turnFromScene(scene: Scene, input: string, timeMinutes: number): Turn {
   return {
-    sceneId: scene.id, title: scene.title, location: scene.location, input,
+    sceneId: scene.id, title: scene.title, location: scene.location, input, timeMinutes,
     dialogue: scene.dialogue.length ? scene.dialogue : [{ speaker: '旁白', text: scene.summary || scene.title }],
   }
 }
@@ -28,10 +28,10 @@ function drawLocalChoices(project: Project, scene: Scene, previous: Choice[]) {
   return shuffled.sort((a, b) => a.weight - b.weight).slice(0, 3).map(entry => entry.choice)
 }
 
-function localTurn(project: Project, scene: Scene, input: string): Turn {
+function localTurn(project: Project, scene: Scene, input: string, timeMinutes: number): Turn {
   const character = project.characters.find(person => person.id === scene.portraitCharacterId)
     ?? project.characters[0]
-  const turn = turnFromScene(scene, input)
+  const turn = turnFromScene(scene, input, timeMinutes)
   if (input === '环顾四周') turn.dialogue = [{ speaker: '旁白', text: scene.summary || scene.location || scene.title }]
   else if (input === '整理已知线索') turn.dialogue = [{ speaker: '手记', text: project.lore.find(entry => entry.enabled)?.content || project.synopsis || scene.title }]
   else if (input === '试着搭话' && character?.firstMessage) turn.dialogue = [{ speaker: character.name, text: character.firstMessage }]
@@ -57,7 +57,8 @@ async function initialChoices(project: Project, scene: Scene, settings: ServerSe
 export async function startPlay(project: Project, sceneId: string | undefined, settings: ServerSettings) {
   const scene = sceneId ? project.scenes.find(scene => scene.id === sceneId) : project.scenes[0]
   if (!scene) throw new HttpError(400, '请先创建或选择一个场景')
-  project.play = { sceneId: scene.id, choices: [], history: [turnFromScene(scene, '')] }
+  const { startMinutes } = project.timeSettings ?? DEFAULT_TIME_SETTINGS
+  project.play = { sceneId: scene.id, choices: [], history: [turnFromScene(scene, '', startMinutes)] }
   project.play.choices = await initialChoices(project, scene, settings)
   return project
 }
@@ -76,18 +77,27 @@ export async function advance(project: Project, rawInput: string, settings: Serv
   const { play, scene } = current(project)
   const choice = play.choices.find(choice => choice.text === input)
   const target = project.scenes.find(scene => scene.id === choice?.targetSceneId)
+  const timeMinutes = getNextMinutes(project)
   if (target) {
-    play.history.push(turnFromScene(target, input))
+    play.history.push(turnFromScene(target, input, timeMinutes))
     play.sceneId = target.id
     play.choices = await initialChoices(project, target, settings)
   } else if (settings.provider === 'demo') {
-    play.history.push(localTurn(project, scene, input))
+    play.history.push(localTurn(project, scene, input, timeMinutes))
     play.choices = drawLocalChoices(project, scene, play.choices)
   } else {
-    const { turn, choices } = await generateNext(project, input, settings)
+    const { turn, choices } = await generateNext(project, input, settings, timeMinutes)
     play.sceneId = turn.sceneId
     play.history.push(turn)
     play.choices = choices
   }
+  return project
+}
+
+export function setGameTime(project: Project, timeMinutes: number) {
+  if (!Number.isSafeInteger(timeMinutes) || timeMinutes < 0) throw new HttpError(400, '游戏时间需要填写非负整数分钟')
+  const turn = current(project).play.history.at(-1)
+  if (!turn) throw new HttpError(400, '请先开始试玩')
+  turn.timeMinutes = timeMinutes
   return project
 }

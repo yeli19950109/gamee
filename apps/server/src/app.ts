@@ -5,10 +5,11 @@ import { runAuthorAgent } from './author-agent'
 import { HttpError } from './errors'
 import { importFile } from './imports'
 import { deleteItem, putItem, renderArt } from './items'
-import { advance, redraw, startPlay } from './play'
+import { advance, redraw, setGameTime, startPlay } from './play'
 import { aiBody, itemBody, itemParams, settingsBody } from './schema'
 import { publicSettings, readSettings, saveSettings } from './settings'
 import { serveWeb } from './static'
+import { stageChat } from './stage-chat'
 import type { StudioStore } from './store'
 
 export function createApp(store: StudioStore) {
@@ -43,8 +44,15 @@ export function createApp(store: StudioStore) {
       }
       if (body.synopsis !== undefined) project.synopsis = body.synopsis
       if (body.worldview !== undefined) project.worldview = body.worldview
+      if (body.timeSettings) project.timeSettings = body.timeSettings
       return project
-    }), { body: t.Object({ title: t.Optional(t.String()), synopsis: t.Optional(t.String()), worldview: t.Optional(t.String()) }) })
+    }), { body: t.Object({
+      title: t.Optional(t.String()), synopsis: t.Optional(t.String()), worldview: t.Optional(t.String()),
+      timeSettings: t.Optional(t.Object({
+        startMinutes: t.Integer({ minimum: 0, maximum: 1439 }),
+        minutesPerTurn: t.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
+      })),
+    }) })
     .put('/api/projects/:id/items/:kind/:itemId', ({ params, body }) =>
       store.edit(params.id, project => putItem(project, params.kind, params.itemId, body.item)),
     { params: itemParams, body: itemBody })
@@ -65,6 +73,12 @@ export function createApp(store: StudioStore) {
       })
       return { ...result, project }
     }, { body: t.Object({ instruction: t.String() }) })
+    .post('/api/projects/:id/play/chat', ({ params, body, request, server }) => {
+      const instruction = body.instruction.trim()
+      if (!instruction) throw new HttpError(400, '请输入对话内容')
+      server?.timeout(request, 0)
+      return stageChat(store, params.id, instruction, body.lineIndex ?? 0, settings(), request.signal)
+    }, { body: t.Object({ instruction: t.String(), lineIndex: t.Optional(t.Integer({ minimum: 0 })) }) })
     .post('/api/projects/:id/import', ({ params, body }) =>
       store.edit(params.id, project => importFile(project, body.file)), { body: t.Object({ file: t.File() }) })
     .post('/api/projects/:id/image', ({ params, body }) =>
@@ -73,6 +87,8 @@ export function createApp(store: StudioStore) {
     .post('/api/projects/:id/play/start', ({ params, body }) =>
       store.edit(params.id, project => startPlay(project, body?.sceneId, settings())),
     { body: t.Optional(t.Object({ sceneId: t.Optional(t.String()) })) })
+    .post('/api/projects/:id/play/time', ({ params, body }) =>
+      store.edit(params.id, project => setGameTime(project, body.timeMinutes)), { body: t.Object({ timeMinutes: t.Integer({ minimum: 0 }) }) })
     .post('/api/projects/:id/play/choices', ({ params }) => store.edit(params.id, project => redraw(project, settings())))
     .post('/api/projects/:id/play/advance', ({ params, body }) =>
       store.edit(params.id, project => advance(project, body.input, settings())), { body: t.Object({ input: t.String() }) })

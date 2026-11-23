@@ -30,6 +30,8 @@ export interface Choice {
   targetSceneId?: string
 }
 
+export type GamePhase = 'dawn' | 'day' | 'dusk' | 'night'
+
 export interface Scene {
   id: string
   title: string
@@ -37,9 +39,15 @@ export interface Scene {
   summary: string
   backgroundPrompt: string
   backgroundUrl: string
+  phaseBackgrounds?: Partial<Record<GamePhase, string>>
   portraitCharacterId?: string
   dialogue: Dialogue[]
   choices: Choice[]
+}
+
+export interface TimeSettings {
+  startMinutes: number
+  minutesPerTurn: number
 }
 
 export interface Turn {
@@ -48,11 +56,18 @@ export interface Turn {
   location: string
   dialogue: Dialogue[]
   input: string
+  timeMinutes?: number
+}
+
+export interface StageMessage {
+  role: 'user' | 'assistant'
+  text: string
 }
 
 export interface PlayState {
   sceneId: string
   history: Turn[]
+  directorChat?: StageMessage[]
   choices: Choice[]
 }
 
@@ -64,6 +79,7 @@ export interface ProjectSummary {
 
 export interface Project extends ProjectSummary {
   synopsis: string
+  timeSettings?: TimeSettings
   worldview: string
   characters: Character[]
   lore: LoreEntry[]
@@ -96,4 +112,18 @@ export interface AgentResult {
   summary: string
   steps: AgentStep[]
 }
+export interface StagePreview {
+  projectTitle: string
+  scene: Scene
+  turn: Turn
+  choices: Choice[]
+  portrait?: Pick<Character, 'id' | 'name' | 'portraitUrl'>
+}
+
+export type StageChatEvent =
+  | { type: 'step'; step: AgentStep; preview?: StagePreview }
+  | { type: 'done'; result: AgentResult }
+  | { type: 'error'; message: string }
+
+export { DEFAULT_TIME_SETTINGS, getGameTime, getCurrentMinutes, getNextMinutes, restoreGameTime } from './time'
 export { createDemoProject, createEmptyProject } from './seed'

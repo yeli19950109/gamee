@@ -93,8 +93,8 @@ test('compatible chat provider rewrites a portrait prompt and calls the configur
 test('play generation uses history, matching lore, previous draws and a free-form action', async () => {
   let project = await importFile(empty, jsonFile({ entries: [bookEntry, { ...bookEntry, content: '禁用的词条', enabled: false }] }))
   project = {
-    ...project,
-    scenes: [{ id: 'station', title: '北站', location: '候车室', summary: '', dialogue: [], choices: [], backgroundPrompt: '', backgroundUrl: '' }],
+    ...project, timeSettings: { startMinutes: 1435, minutesPerTurn: 35 },
+    scenes: [{ id: 'station', title: '北站', location: '候车室', summary: '', dialogue: [], choices: [], backgroundPrompt: '', backgroundUrl: '', phaseBackgrounds: { night: 'data:image/png;base64,private-art' } }],
     play: { sceneId: 'station', choices: [{ text: '询问时刻表' }], history: [
       { sceneId: 'station', title: '北站', location: '候车室', dialogue: [{ speaker: '我', text: '窗外下雪了' }], input: '' },
     ] },
@@ -103,6 +103,10 @@ test('play generation uses history, matching lore, previous draws and a free-for
   const input = '把车票夹进日记'
   const mock = spyOn(transport, 'fetch').mockImplementation(async (_url, init) => {
     const body = String(init?.body)
+    const prompt: string = JSON.parse(body).messages.find((message: { role: string }) => message.role === 'user').content
+    expect(prompt).toContain('"currentTime":{"day":1,"clock":"23:55"')
+    expect(prompt).not.toContain('private-art')
+    if (body.includes(input)) expect(prompt).toContain('"arrivalTime":{"day":2,"clock":"00:30"')
     expect(body).toContain(project.worldview)
     expect(body).toContain(bookEntry.content)
     expect(body).not.toContain('禁用的词条')
@@ -115,7 +119,7 @@ test('play generation uses history, matching lore, previous draws and a free-for
   try {
     expect(await generateChoices(project, settings)).toEqual(choices.map(text => ({ text })))
     const result = await generateNext(project, input, settings)
-    expect(result.turn).toMatchObject({ sceneId: 'station', title: '扉页', input })
+    expect(result.turn).toMatchObject({ sceneId: 'station', title: '扉页', timeMinutes: 1470, input })
     expect(result.choices.map(choice => choice.text)).toEqual(choices)
   } finally {
     mock.mockRestore()

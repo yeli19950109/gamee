@@ -1,0 +1,183 @@
+import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test'
+import { createDemoProject, type Project, type StageChatEvent } from '@galgame/shared'
+import { createApp } from '../src/app'
+import { saveSettings } from '../src/settings'
+import { StudioStore } from '../src/store'
+
+let store: StudioStore
+let project: Project
+let app: ReturnType<typeof createApp>
+beforeEach(() => {
+  project = createDemoProject()
+  const play = project.play!
+  project.scenes.find(scene => scene.id === play.sceneId)!.portraitCharacterId = project.characters[0]!.id
+  play.history.push({
+    ...play.history[0]!, timeMinutes: 18 * 60, title: '临时站台', location: '雨廊',
+    dialogue: [{ speaker: '我', text: '雨很大。' }, { speaker: '澪', text: '请把信给我。' }], input: '从小路绕行',
+  })
+  play.choices = [{ text: '问雨何时停' }]
+  store = new StudioStore(':memory:', project)
+  app = createApp(store)
+  saveSettings(store.db, { provider: 'compatible', model: 'director', baseURL: 'http://model.test/v1', imageEndpoint: 'http://image.test/render' })
+})
+afterEach(() => { mock.restore(); store.db.close() })
+
+function chat(instruction: string, lineIndex = 1) {
+  return app.handle(new Request(`http://localhost/api/projects/${project.id}/play/chat`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ instruction, lineIndex }),
+  }))
+}
+function finish(content: string) {
+  return Response.json({ id: 'r', model: 'director', created: 1,
+    choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }] })
+}
+function action(name: string, args: object) {
+  return Response.json({ id: 'r', model: 'director', created: 1, choices: [{
+    index: 0, message: { role: 'assistant', content: null,
+      tool_calls: [{ id: crypto.randomUUID(), type: 'function', function: { name, arguments: JSON.stringify(args) } }] },
+    finish_reason: 'tool_calls',
+  }] })
+}
+type Message = { role: string; content: string }
+const transport: { fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> } = globalThis
+function model(reply: (n: number, messages: Message[], signal?: AbortSignal | null) => Response | Promise<Response>) {
+  let n = 0
+  return spyOn(transport, 'fetch').mockImplementation(async (_url, init) =>
+    reply(++n, JSON.parse(String(init?.body)).messages, init?.signal))
+}
+async function events(response: Response): Promise<StageChatEvent[]> {
+  expect(response.headers.get('content-type')).toContain('application/x-ndjson')
+  return (await response.text()).trim().split('\n').map(line => JSON.parse(line))
+}
+
+test('stage Q&A includes the visible line, current time and previously committed conversation', async () => {
+  model((n, messages) => {
+    const prompt = messages.at(-1)!.content
+    expect(prompt).toContain('"currentLine":{"speaker":"澪","text":"请把信给我。"}')
+    expect(prompt).toContain('"lineIndex":1')
+    expect(prompt).toContain('"clock":"18:00"')
+    expect(prompt).toContain('临时站台')
+    if (n === 2) expect(messages).toContainEqual({ role: 'assistant', content: '她想收下这封信。' })
+    return finish(n === 1 ? '她想收下这封信。' : '可以先问她原因。')
+  })
+  const first = await events(await chat('她想做什么？'))
+  expect(first).toMatchObject([{ type: 'done', result: { steps: [], summary: '她想收下这封信。' } }])
+  await events(await chat('那么我能怎么回应？'))
+  const saved = store.read(project.id).project
+  expect(saved.play?.directorChat?.map(message => message.role)).toEqual(['user', 'assistant', 'user', 'assistant'])
+  expect(saved.play!.history).toEqual(project.play!.history)
+})
+
+test('step events stream before commit; current-line edits, choices and clock persist together', async () => {
+  const release = Promise.withResolvers<void>()
+  model(async n => {
+    if (n === 1) return action('writeCurrentLine', { text: '请收下这枚车票。' })
+    if (n === 2) {
+      await release.promise
+      return action('writeCurrentTurn', { choices: [{ text: '收下车票' }] })
+    }
+    if (n === 3) return action('setStageTime', { day: 2, hour: 6, minute: 20 })
+    return finish('已改为清晨递车票的场景。')
+  })
+  const response = await chat('修改当前对白和选项，并将时间调到第二天清晨')
+  const reader = response.body!.getReader()
+  try {
+    const first = JSON.parse(new TextDecoder().decode((await reader.read()).value))
+    expect(first).toMatchObject({ type: 'step', step: { tool: 'writeCurrentLine', changed: true },
+      preview: { turn: { dialogue: [{ text: '雨很大。' }, { text: '请收下这枚车票。' }] } } })
+    expect(Object.keys(first.preview).sort()).toEqual(['choices', 'portrait', 'projectTitle', 'scene', 'turn'])
+    expect(Object.keys(first.preview.portrait).sort()).toEqual(['id', 'name', 'portraitUrl'])
+    expect(store.read(project.id).revision).toBe(0)
+  } finally { release.resolve() }
+  let rest = ''
+  for (;;) {
+    const next = await reader.read()
+    if (next.done) break
+    rest += new TextDecoder().decode(next.value)
+  }
+  const tail = rest.trim().split('\n').map(line => JSON.parse(line))
+  expect(tail.map(event => event.type)).toEqual(['step', 'step', 'done'])
+  expect(tail[0].preview.choices).toEqual([{ text: '收下车票' }])
+  expect(tail[1].preview.turn.timeMinutes).toBe(1440 + 380)
+  const saved = store.read(project.id).project
+  expect(tail.at(-1).result.project).toEqual(saved)
+  expect(saved.play!.history[0]).toEqual(project.play!.history[0])
+  expect(saved.play!.history[1]).toMatchObject({
+    title: '临时站台', location: '雨廊', timeMinutes: 1440 + 380,
+    dialogue: [{ speaker: '我', text: '雨很大。' }, { speaker: '澪', text: '请收下这枚车票。' }],
+  })
+  expect(saved.play!.choices).toEqual([{ text: '收下车票' }])
+  expect(saved.scenes).toEqual(project.scenes)
+})
+
+test('editing the authored scene syncs only explicitly named snapshot fields', async () => {
+  const id = project.play!.sceneId
+  model(n => n === 1 ? action('writeScene', { id, backgroundPrompt: '雾中的月台' })
+    : n === 2 ? action('writeScene', { id, choices: [{ text: '打开收音机' }], dialogue: [{ speaker: '我', text: '有信号吗？' }] })
+    : finish('完成。'))
+  const result = await events(await chat('修改剧本中的背景、对白和选项'))
+  expect(result.at(-1)?.type).toBe('done')
+  const saved = store.read(project.id).project
+  const scene = saved.scenes.find(scene => scene.id === id)!
+  expect(saved.play!.choices).toEqual(scene.choices)
+  expect(saved.play!.history[0]).toEqual(project.play!.history[0])
+  expect(saved.play!.history[1]).toEqual({ ...project.play!.history[1], dialogue: scene.dialogue })
+})
+
+test('rendering stage background edits only the displayed time variant without sending its bytes to the model', async () => {
+  const id = project.play!.sceneId
+  const data = 'data:image/webp;base64,cGhvdG8='
+  await store.edit(project.id, draft => {
+    draft.scenes.find(scene => scene.id === id)!.phaseBackgrounds = { dusk: data }
+    return draft
+  })
+  let round = 0
+  spyOn(transport, 'fetch').mockImplementation(async (url, init) => {
+    const payload = String(init?.body)
+    if (String(url) === 'http://image.test/render') {
+      expect(JSON.parse(payload)).toMatchObject({ referenceUrl: data })
+      return Response.json({ url: 'https://image.test/dusk.webp' })
+    }
+    expect(payload).not.toContain('cGhvdG8=')
+    round++
+    if (round === 1) return action('inspectProject', {})
+    if (round === 2) return action('renderImage', { kind: 'background', id })
+    return finish('已更新黄昏背景。')
+  })
+  expect((await events(await chat('重新绘制舞台当前背景'))).at(-1)?.type).toBe('done')
+  const scene = store.read(project.id).project.scenes.find(scene => scene.id === id)!
+  expect(scene.phaseBackgrounds?.dusk).toBe('https://image.test/dusk.webp')
+  expect(scene.backgroundUrl).toBe(project.scenes[0]!.backgroundUrl)
+})
+
+test('a concurrent project edit returns an error event and discards the whole director turn', async () => {
+  model(async n => {
+    if (n === 1) return action('writeCurrentTurn', { title: '未保存的场景' })
+    await store.edit(project.id, draft => ({ ...draft, title: '作者保存的标题' }))
+    return finish('已更改场景标题。')
+  })
+  const streamed = await events(await chat('为这一幕改标题'))
+  expect(streamed.map(event => event.type)).toEqual(['step', 'error'])
+  const saved = store.read(project.id).project
+  expect(saved.title).toBe('作者保存的标题')
+  expect(saved.play).toEqual(project.play)
+})
+
+test('cancelling a live response signals the model and discards staged edits and chat messages', async () => {
+  const pending = Promise.withResolvers<AbortSignal>()
+  const stopped = Promise.withResolvers<void>()
+  model(async (n, _messages, signal) => {
+    if (n === 1) return action('writeCurrentTurn', { location: '未保存的地点' })
+    pending.resolve(signal!)
+    await new Promise<void>(resolve => signal!.addEventListener('abort', () => resolve(), { once: true }))
+    stopped.resolve()
+    return finish('这段回复会被丢弃。')
+  })
+  const reader = (await chat('修改当前舞台地点')).body!.getReader()
+  expect(JSON.parse(new TextDecoder().decode((await reader.read()).value)).type).toBe('step')
+  const upstream = await pending.promise
+  await reader.cancel()
+  await stopped.promise
+  expect(upstream.aborted).toBe(true)
+  expect(store.read(project.id).revision).toBe(0)
+})
