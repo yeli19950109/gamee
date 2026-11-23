@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, BookOpen, Clapperboard, FileText, Image as ImageIcon, Plus, Save, Sparkles, Trash2, Upload, UsersRound, X } from 'lucide-react'
-import { DEFAULT_TIME_SETTINGS, getGameTime, getSceneCastIds, type AIKind, type Character, type Dialogue, type GamePhase, type ItemKind, type Live2DCatalog, type LoreEntry, type Project, type Scene, type StagePlacement } from '@galgame/shared'
+import { DEFAULT_TIME_SETTINGS, getGameTime, getSceneCastIds, validateDialogueBoxBackground, type AIKind, type Character, type Dialogue, type DialogueBoxBackground, type GamePhase, type ItemKind, type Live2DCatalog, type LoreEntry, type Project, type Scene, type StagePlacement } from '@galgame/shared'
 import { api } from './api'
 import './studio.css'
 
 import { Field, ImageField, type UploadArt } from './StudioFields'
 import CharacterLooks, { type ModelActions } from './CharacterLooks'
+import DialogueBoxEditor from './DialogueBoxEditor'
 import PerformanceEditor from './PerformanceEditor'
 import StagePlacementEditor, { hasStagePlacement } from './StagePlacementEditor'
 import { readLive2DCatalog } from './live2d-catalog'
@@ -20,7 +21,7 @@ type Props = {
   onOpenModelSettings: () => void
 }
 type Draft =
-  | { kind: 'project'; item: Pick<Project, 'title' | 'synopsis' | 'worldview'> & { startTime: string; minutesPerTurn: string } }
+  | { kind: 'project'; item: Pick<Project, 'title' | 'synopsis' | 'worldview' | 'dialogueBox'> & { startTime: string; minutesPerTurn: string } }
   | { kind: 'characters'; item: Character }
   | { kind: 'lore'; item: LoreEntry }
   | { kind: 'scenes'; item: Scene }
@@ -53,7 +54,7 @@ function readDraft(project: Project, tab: StudioTab, id?: string): Draft | null 
   if (tab === 'project') {
     const settings = project.timeSettings ?? DEFAULT_TIME_SETTINGS
     return { kind: tab, item: {
-      title: project.title, synopsis: project.synopsis, worldview: project.worldview,
+      title: project.title, synopsis: project.synopsis, worldview: project.worldview, dialogueBox: project.dialogueBox,
       startTime: getGameTime(settings.startMinutes).clock, minutesPerTurn: String(settings.minutesPerTurn),
     } }
   }
@@ -317,6 +318,7 @@ export default function Studio({ project, onProject, initialItemId, initialTab: 
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [aiKind, setAIKind] = useState<AIKind | null>(null)
+  const [boxTarget, setBoxTarget] = useState('')
   const [instruction, setInstruction] = useState('')
   const [revision, setRevision] = useState(0)
   const file = useRef<HTMLInputElement>(null)
@@ -326,7 +328,10 @@ export default function Studio({ project, onProject, initialItemId, initialTab: 
   const existing = draft && (draft.kind === 'project' || project[draft.kind].some(item => item.id === itemId))
   const creatingWithAI = tab !== 'project' && !existing && aiKind === primaryAI[tab]
 
-  const aiTarget = aiKind === 'background' && draft?.kind === 'scenes' && draft.item.visualMode === 'cg'
+  const boxActor = draft?.kind === 'project' && draft.item.dialogueBox?.mode === 'character'
+    ? project.characters.find(character => character.id === boxTarget) : undefined
+  const aiTarget = aiKind === 'dialogueBox' ? (boxActor ? boxActor.name + '的对白框' : '默认对白框')
+    : aiKind === 'background' && draft?.kind === 'scenes' && draft.item.visualMode === 'cg'
     ? '场景 CG' : aiKind === 'portrait' && draft?.kind === 'characters' && draft.item.portraitType && draft.item.portraitType !== 'image'
       ? '备用静态立绘' : aiKind && aiNames[aiKind]
 
@@ -344,6 +349,10 @@ export default function Studio({ project, onProject, initialItemId, initialTab: 
     setAIKind(kind)
     if (kind !== aiKind) setInstruction('')
     setTimeout(() => instructionField.current?.focus(), 0)
+  }
+  function selectBoxTarget(id: string) {
+    setBoxTarget(id)
+    if (aiKind === 'dialogueBox') { setAIKind(null); setInstruction('') }
   }
   function apply(result: Project, id?: string) {
     onProject(result)
@@ -376,7 +385,19 @@ export default function Studio({ project, onProject, initialItemId, initialTab: 
       const step = Number(minutesPerTurn)
       if (!minutesPerTurn.trim() || !Number.isSafeInteger(step) || step < 0) throw new Error('每次行动的推进分钟数须为非负整数')
       const current = project.timeSettings ?? DEFAULT_TIME_SETTINGS
-      const changes: Partial<Pick<Project, 'title' | 'worldview' | 'synopsis' | 'timeSettings'>> = {}
+      const changes: Partial<Pick<Project, 'title' | 'worldview' | 'synopsis' | 'timeSettings' | 'dialogueBox'>> = {}
+      if (draft.item.dialogueBox && draft.item.dialogueBox !== project.dialogueBox) {
+        const settings = draft.item.dialogueBox
+        for (const [id, style] of [['', settings.base] as const, ...Object.entries(settings.characters)]) {
+          try { validateDialogueBoxBackground(style.background) }
+          catch (cause) {
+            const actor = project.characters.find(character => character.id === id)
+            const target = actor ? '「' + actor.name + '」的对白框' : '默认对白框'
+            throw new Error('请检查' + target + '。' + (cause instanceof Error ? cause.message : String(cause)))
+          }
+        }
+        changes.dialogueBox = settings
+      }
       if (startMinutes !== current.startMinutes || step !== current.minutesPerTurn) {
         changes.timeSettings = { startMinutes, minutesPerTurn: step }
       }
@@ -401,7 +422,8 @@ export default function Studio({ project, onProject, initialItemId, initialTab: 
     void run('AI 正在创作…', async () => {
       const create = creatingWithAI && !dirty
       const before = create ? project : await saveBeforeRequest()
-      const result = await api<Project>(base + '/ai', 'POST', { kind: aiKind, itemId: create ? undefined : itemId, instruction: instruction.trim() })
+      const targetId = aiKind === 'dialogueBox' ? boxActor?.id : create ? undefined : itemId
+      const result = await api<Project>(base + '/ai', 'POST', { kind: aiKind, itemId: targetId, instruction: instruction.trim() })
       const id = create ? result[tab].find(item => !before[tab].some(old => old.id === item.id))?.id : itemId
       apply(result, id)
       setNotice(creatingWithAI ? '已新建' + aiTarget : aiTarget + '修改已保存')
@@ -424,6 +446,15 @@ export default function Studio({ project, onProject, initialItemId, initialTab: 
       })
       applyUrl(url)
     })
+  }
+  function uploadBoxBackground(file: File, apply: (background: DialogueBoxBackground) => void) {
+    if (file.type === 'image/svg+xml' || /\.svg$/i.test(file.name)) {
+      void run('正在读取 SVG…', async () => {
+        const background = { type: 'svg' as const, value: await file.text() }
+        validateDialogueBoxBackground(background)
+        apply(background)
+      })
+    } else uploadArt(file, url => apply({ type: 'image', value: url }))
   }
   function uploadModel(files: File[], apply: (url: string, catalog: Live2DCatalog) => void) {
     void run('正在导入模型目录…', async () => {
@@ -466,6 +497,18 @@ export default function Studio({ project, onProject, initialItemId, initialTab: 
     select(newDraft(tab))
     if (withAI) showAI(primaryAI[tab])
   }
+  const aiPanel = aiKind && <section className="ai-box">
+    <label className="edit-field"><span>{creatingWithAI ? '新建' : '修改'}{aiTarget}的要求</span>
+      <textarea rows={3} ref={instructionField} value={instruction} placeholder={creatingWithAI ? createExamples[tab] : editExamples[aiKind]} onChange={event => setInstruction(event.target.value)} />
+    </label>
+    <div className="ai-run"><span className="edit-hint">{!modelConnected ? '连接语言模型后即可提交这条要求。'
+      : aiKind === 'portrait' || aiKind === 'background' ? '保存画面提示词，已接入生图服务时同时更新图片' : '当前编辑与生成结果会保存到作品'}</span>
+      <button type="button" className="edit-btn" onClick={() => setAIKind(null)}>取消</button>
+      {modelConnected
+        ? <button type="button" className="edit-btn primary" disabled={!instruction.trim()} onClick={generate}><Sparkles size={14} />{creatingWithAI ? '生成并保存' : '修改并保存'}</button>
+        : <button type="button" className="edit-btn primary" onClick={onOpenModelSettings}>连接模型</button>}
+    </div>
+  </section>
   const ListIcon = icons[tab]
   return <div className="studio">
     <fieldset className="studio-controls" disabled={Boolean(busy)}>
@@ -492,18 +535,7 @@ export default function Studio({ project, onProject, initialItemId, initialTab: 
             <div className="edit-form-heading"><h2>{draft.kind === 'project' ? '作品设定' : itemName(draft) || '未命名'}</h2>
               {tab !== 'project' && <AIButton label={'让 AI ' + (existing ? '修改' : '编写') + names[tab]} onClick={() => showAI(primaryAI[tab])} />}
             </div>
-            {aiKind && <section className="ai-box">
-              <label className="edit-field"><span>{creatingWithAI ? '新建' : '修改'}{aiTarget}的要求</span>
-                <textarea rows={3} ref={instructionField} value={instruction} placeholder={creatingWithAI ? createExamples[tab] : editExamples[aiKind]} onChange={event => setInstruction(event.target.value)} />
-              </label>
-              <div className="ai-run"><span className="edit-hint">{!modelConnected ? '连接语言模型后即可提交这条要求。'
-                : aiKind === 'portrait' || aiKind === 'background' ? '保存画面提示词，已接入生图服务时同时更新图片' : '当前编辑与生成结果会保存到作品'}</span>
-                <button type="button" className="edit-btn" onClick={() => setAIKind(null)}>取消</button>
-                {modelConnected
-                  ? <button type="button" className="edit-btn primary" disabled={!instruction.trim()} onClick={generate}><Sparkles size={14} />{creatingWithAI ? '生成并保存' : '修改并保存'}</button>
-                  : <button type="button" className="edit-btn primary" onClick={onOpenModelSettings}>连接模型</button>}
-              </div>
-            </section>}
+            {aiKind !== 'dialogueBox' && aiPanel}
             {draft.kind === 'project' && <div className="edit-fields">
               <Field label="作品名称" value={draft.item.title} onChange={title => change({ ...draft, item: { ...draft.item, title } })} />
               <Field label="全局世界观" rows={5} value={draft.item.worldview} placeholder="写下故事的时代、社会秩序和贯穿全篇的世界规则。"
@@ -511,6 +543,9 @@ export default function Studio({ project, onProject, initialItemId, initialTab: 
                 onChange={worldview => change({ ...draft, item: { ...draft.item, worldview } })} />
               <Field label="剧情大纲" rows={7} value={draft.item.synopsis} action={<AIButton label="让 AI 修改剧情大纲" onClick={() => showAI('plot')} />}
                 onChange={synopsis => change({ ...draft, item: { ...draft.item, synopsis } })} />
+              <DialogueBoxEditor project={project} value={draft.item.dialogueBox} targetId={boxActor?.id} onTarget={selectBoxTarget}
+                onChange={dialogueBox => change({ ...draft, item: { ...draft.item, dialogueBox } })} onUpload={uploadBoxBackground}
+                onAI={() => showAI('dialogueBox')} aiPanel={aiKind === 'dialogueBox' ? aiPanel : null} />
               <Subsection title="游戏时间">
                 <div className="edit-two edit-time">
                   <label className="edit-field"><span>开场时间</span>

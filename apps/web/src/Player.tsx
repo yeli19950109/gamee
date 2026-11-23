@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowLeft, ArrowUpRight, BookMarked, BookOpen, Check, ChevronLeft, ChevronRight, CircleAlert, Clock3, CornerDownLeft, Feather, GitBranch, LoaderCircle, MapPin, Maximize2, Menu, MessageCircle, Minimize2, Moon, Play, RefreshCw, RotateCcw, Smartphone, Sun, Sunrise, Sunset, Sparkles, X } from 'lucide-react'
-import { getCurrentMinutes, getGameTime, getPerformanceLines, getSceneCast, hasPerformanceOptions, type PhoneThreadResult, type Project, type Settings, type StagePreview } from '@galgame/shared'
+import { getCurrentMinutes, getGameTime, getPerformanceLines, getSceneCast, hasPerformanceOptions, resolveDialogueBoxStyle, type PhoneThreadResult, type Project, type Settings, type StagePreview } from '@galgame/shared'
 import { api } from './api'
 import Dialog from './Dialog'
+import DialogueBox from './DialogueBox'
 import StageChat from './StageChat'
 import StageArt from './StageArt'
 import PlayerPhone from './PlayerPhone'
@@ -58,6 +59,7 @@ export default function Player({ project, onProject, onPhoneChat, model, onOpenS
   const lineIndex = Math.max(0, Math.min(lastIndex, lines.length - 1))
   const savedLineIndex = Math.max(0, Math.min(lastIndex, (savedTurn?.dialogue.length ?? 0) - 1))
   const line = lines[lineIndex]
+  const dialogueStyle = preview?.dialogueBoxStyle ?? resolveDialogueBoxStyle(project.dialogueBox, project.characters, line)
   const time = getGameTime(preview?.turn.timeMinutes ?? getCurrentMinutes(project))
   const PhaseIcon = phaseIcons[time.phase]
 
@@ -237,26 +239,22 @@ export default function Player({ project, onProject, onPhoneChat, model, onOpenS
       </header>
       {!panel && error && <div className="vn-stage-error">{notice}</div>}
 
-      {active ? <section className="vn-reader" aria-label="当前对白">
+      {active ? <section className="vn-reader" data-position={dialogueStyle.position ?? 'bottom'} aria-label="当前对白">
         {turn?.location && <div className="vn-location"><MapPin size={13} /><span>{turn.location}</span></div>}
-        <div className="vn-textbox">
-          <header className="vn-textbox-header">
-            <div className="vn-speaker"><span aria-hidden="true" />{line?.speaker || '旁白'}</div>
+        <DialogueBox appearance={dialogueStyle} speaker={line?.speaker ?? ''} text={line?.text || scene?.summary || ''}
+          lineKey={turnKey + lineIndex} headerTools={<>
             {directing && <span className="vn-directing" role="status"><Sparkles size={13}/>AI 配演中</span>}
             <div className="vn-pager">
               <button type="button" title="上一句（←）" aria-label="上一句对白" disabled={lineIndex === 0 || !!busy} onClick={() => setLine(lineIndex - 1)}><ChevronLeft size={16} /></button>
               <span aria-label={`第 ${lineIndex + 1} 句，共 ${Math.max(1, lines.length)} 句`}>{padded(lineIndex + 1)} <i>/</i> {padded(Math.max(1, lines.length))}</span>
               <button type="button" title="下一句（→）" aria-label="下一句对白" disabled={lineIndex >= lines.length - 1 || !!busy} onClick={() => setLine(lineIndex + 1)}><ChevronRight size={16} /></button>
             </div>
-          </header>
-          <p className="vn-dialogue" aria-live="polite" aria-atomic="true" key={turnKey + lineIndex}>{line?.text || scene?.summary}</p>
-          <footer className="vn-reader-tools">
-            <button className="vn-text-tool" title="剧情日记（J）" disabled={!!busy} onClick={() => open('journal')}><BookOpen size={15} />日记</button>
-            <button className="vn-text-tool" title="存档与读档（S）" disabled={!!busy} onClick={() => open('saves')}><BookMarked size={15} />存档</button>
-            <button className="vn-text-tool" title="AI 对话（T）" disabled={!!busy} onClick={() => open('chat')}><MessageCircle size={15} />AI 对话</button>
-            <button className="vn-act" disabled={!!busy} onClick={() => open('choices')}>选择行动<ArrowUpRight size={16} /></button>
-          </footer>
-        </div>
+          </>}>
+          <button className="vn-text-tool" title="剧情日记（J）" disabled={!!busy} onClick={() => open('journal')}><BookOpen size={15} />日记</button>
+          <button className="vn-text-tool" title="存档与读档（S）" disabled={!!busy} onClick={() => open('saves')}><BookMarked size={15} />存档</button>
+          <button className="vn-text-tool" title="AI 对话（T）" disabled={!!busy} onClick={() => open('chat')}><MessageCircle size={15} />AI 对话</button>
+          <button className="vn-act" disabled={!!busy} onClick={() => open('choices')}>选择行动<ArrowUpRight size={16} /></button>
+        </DialogueBox>
       </section> : <section className="vn-intro">
         <h2>{project.scenes.length ? '开始故事' : '作品中还没有场景'}</h2>
         {project.scenes.length ? <>
