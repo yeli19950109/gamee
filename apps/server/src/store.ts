@@ -10,7 +10,7 @@ type ProjectRow = { document: string; revision: number }
 export class StudioStore {
   readonly db: Database
 
-  constructor(path: string, demo: Project) {
+  constructor(path: string, private readonly demo: Project) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true })
     this.db = new Database(path, { create: true })
     this.db.exec(`
@@ -37,6 +37,13 @@ export class StudioStore {
     ).get(id)
     if (!row) throw new HttpError(404, '找不到这个作品')
     const project = JSON.parse(row.document) as Project
+    // Bring the original demo artwork forward when opening a pre-clock save.
+    if (!project.timeSettings && project.id === this.demo.id) {
+      for (const scene of project.scenes) {
+        const original = this.demo.scenes.find(s => s.id === scene.id && s.backgroundUrl === scene.backgroundUrl)
+        if (!scene.phaseBackgrounds && original?.phaseBackgrounds) scene.phaseBackgrounds = { ...original.phaseBackgrounds }
+      }
+    }
     restoreGameTime(project)
     project.worldview ??= ''
     project.characters = project.characters.map(withCardDetails)
