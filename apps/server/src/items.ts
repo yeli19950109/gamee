@@ -48,6 +48,7 @@ export function deleteItem(project: Project, kind: ItemKind, id: string) {
     for (const scene of project.scenes) {
       if (scene.portraitCharacterId === id) delete scene.portraitCharacterId
       if (scene.castIds) scene.castIds = scene.castIds.filter(member => member !== id)
+      if (scene.initialStaging) scene.initialStaging = scene.initialStaging.filter(row => row.characterId !== id)
       unlinkCharacter(scene.dialogue, id)
     }
     for (const turn of project.play?.history ?? []) {

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import type { Project } from '@galgame/shared'
 
 /** Upgrade stock demo scenes only while they still use the original artwork and staging. */
@@ -26,6 +27,7 @@ export function upgradeDemoStage(project: Project, demo: Project) {
     scene.visualMode = 'layered'
     scene.castIds = [...template.castIds]
     scene.castMode = template.castMode
+    if (template.initialStaging) scene.initialStaging = structuredClone(template.initialStaging)
     scene.dialogue = template.dialogue.map(line => ({ ...line }))
   }
   // Only seed performance for the stock card that predates the cast's look library.
@@ -44,5 +46,20 @@ export function upgradeDemoStage(project: Project, demo: Project) {
         }
       }
     }
+  }
+  // The pre-blocking archive had three beats, with just Mio's smile on the second.
+  const archive = project.scenes.find(scene => scene.id === 'archive')
+  const stock = demo.scenes.find(scene => scene.id === 'archive')
+  if (!archive || !stock?.initialStaging || archive.initialStaging !== undefined || archive.visualMode !== 'layered'
+    || archive.castMode !== stock.castMode || archive.backgroundUrl !== stock.backgroundUrl || !isDeepStrictEqual(archive.castIds, stock.castIds)) return
+  const previousCues = [undefined, [{ characterId: 'mio', expressionId: 'smile' }], undefined]
+  const stockDialogue = archive.dialogue.length === stock.dialogue.length && archive.dialogue.every((line, i) => {
+    const reference = stock.dialogue[i]!
+    return line.text === reference.text && line.speaker === reference.speaker && line.characterId === reference.characterId
+      && (isDeepStrictEqual(line.performance, previousCues[i]) || isDeepStrictEqual(line.performance, reference.performance))
+  })
+  if (stockDialogue) {
+    archive.initialStaging = structuredClone(stock.initialStaging)
+    archive.dialogue = structuredClone(stock.dialogue)
   }
 }

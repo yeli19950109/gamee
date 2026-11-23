@@ -1,4 +1,4 @@
-import { getSceneCastIds, type Character, type PortraitMedia, type Scene } from '@galgame/shared'
+import { getSceneCastIds, resolveStagePlacement, type Character, type PortraitMedia, type Scene } from '@galgame/shared'
 
 function lookOptions(look: PortraitMedia, id: string, name: string) {
   const live = look.portraitType === 'live2d'
@@ -25,7 +25,8 @@ export function characterContext(character: Character) {
 export function sceneContext(scene: Scene) {
   const { backgroundUrl, phaseBackgrounds, cgUrl, phaseCgs, ...context } = scene
   return {
-    ...context, castIds: getSceneCastIds(scene), hasBackground: !!backgroundUrl, backgroundPhases: Object.keys(phaseBackgrounds ?? {}),
+    ...context, castIds: getSceneCastIds(scene),
+    openingPlacement: getSceneCastIds(scene).map(characterId => ({ characterId, ...resolveStagePlacement(scene, characterId, [], -1) })), hasBackground: !!backgroundUrl, backgroundPhases: Object.keys(phaseBackgrounds ?? {}),
     hasCg: !!cgUrl, cgPhases: Object.keys(phaseCgs ?? {}),
   }
 }

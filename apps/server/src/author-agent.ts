@@ -7,7 +7,7 @@ import { HttpError } from './errors'
 import { putItem, renderArt } from './items'
 import { characterContext, sceneContext } from './asset-context'
 import { setGameTime } from './play'
-import { cueFields, normalizePerformance, performanceSchema, validateSceneEdits } from './performance'
+import { cueFields, initialStagingSchema, patchInitialStaging, normalizePerformance, performanceSchema, validateSceneEdits } from './performance'
 import type { ServerSettings } from './settings'
 import { editCurrentTurn, editStagePerformance, stageContext, stagePreview } from './stage-context'
 
@@ -101,7 +101,7 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
   const agent = new ToolLoopAgent({
     model,
     instructions: [
-      '使用 performance 可为任何在场角色编排造型、表情及仅本句的一次动作。只能引用角色 looks 目录中的 ID/动作，未指定的造型和表情会继承。单独修改舞台当前句的一个角色演出用 setStagePerformance。',
+      '使用 performance 可为任何在场角色编排造型、表情及仅本句的一次动作。只能引用角色 looks 目录中的 ID/动作，未指定的造型和表情会继承。用 visible/x/y/scale/zIndex 控制指定演员进退场、底部中心位置、缩放及层级；未指明的字段继承。只调整当前这一句用 setStagePerformance，调整场景开场布局用 writeScene.initialStaging。',
       'visualMode=cg 使用整张事件图，layered 使用背景与独立立绘。castIds 按从左到右排列；castMode=together 为同时出场，speaking 只显示发言者。对白可用 characterId 绑定角色。',
       '你是视觉小说创作工作台的编剧助手。根据作者要求，亲自使用工具读取或编辑当前作品，并依据工具结果决定下一步。',
       stage
@@ -159,11 +159,11 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
         description: '新建或修改场景、背景提示词、立绘角色、对白和分支。新建需 title，空字符串移除立绘，空数组清空对白或选项。',
         inputSchema: z.object({
           id, title: editable(nonempty), location: editable(text), summary: editable(text), backgroundPrompt: editable(text),
-          portraitCharacterId: editable(text), castIds: editable(z.array(nonempty)),
+          portraitCharacterId: editable(text), castIds: editable(z.array(nonempty)), initialStaging: initialStagingSchema(settings),
           visualMode: editable(z.enum(['cg', 'layered'])), castMode: editable(z.enum(['together', 'speaking'])),
           dialogue: lines, choices: options,
         }),
-        execute: ({ id, choices, dialogue, castIds, ...changes }) => execute('writeScene', () => {
+        execute: ({ id, choices, dialogue, castIds, initialStaging, ...changes }) => execute('writeScene', () => {
           const before = existing(draft.scenes, id)
           if (changes.portraitCharacterId) existing(draft.characters, changes.portraitCharacterId)
           const scene = applyFields<Scene>(before ?? {
@@ -175,6 +175,7 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
             scene.castIds = [...new Set(castIds)]
             scene.portraitCharacterId = scene.castIds[0]
           }
+          patchInitialStaging(scene, initialStaging)
           const resolvedLines = resolveLines(dialogue)
           if (resolvedLines) scene.dialogue = resolvedLines
           const resolved = resolveChoices(choices)
@@ -227,7 +228,7 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
           }),
         }),
         setStagePerformance: tool({
-          description: '仅修改舞台当前这一句中指定在场角色的造型、表情或动作。其余角色和对白保持。空字符串恢复默认；clearMotion 为 true 移除本句动作。',
+          description: '仅修改舞台当前这一句中指定演员的造型、表情、动作、显隐或站位。其余角色和对白保持。空字符串恢复默认；clearMotion 为 true 移除本句动作。',
           inputSchema: z.object({ ...cueFields(settings), clearMotion: editable(z.boolean()) }),
           execute: ({ clearMotion, ...fields }) => execute('setStagePerformance', () => {
             const cue = normalizePerformance([fields])![0]!

@@ -13,7 +13,7 @@ export function getPerformanceLines(play: PlayState | null | undefined, currentT
 }
 
 export function hasPerformanceOptions(actor: StagePortrait) {
-  if (actor.looks?.length) return true
+  if (actor.portraitUrl || actor.gifUrl || actor.live2dModelUrl || actor.looks?.length) return true
   if (actor.portraitType === 'live2d') {
     return !!(actor.live2dCatalog?.expressions.length || actor.live2dCatalog?.motions.length)
   }

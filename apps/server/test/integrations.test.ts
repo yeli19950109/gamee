@@ -284,7 +284,7 @@ test('generated continuation validates performance against same-scene history an
   actor.looks = [{ id: 'winter', name: '冬装', portraitType: 'gif', portraitUrl: '/winter-only.webp', gifUrl: '/winter-only.gif',
     imageExpressions: [{ id: 'happy', name: '开心', url: 'data:image/gif;base64,aGlkZGVu' }] }]
   const scene = { id: 'snow', title: '雪', location: '候车亭', summary: '', backgroundPrompt: '', backgroundUrl: '', choices: [], dialogue: [], castIds: [actor.id] }
-  const line = { speaker: '我', text: '到了。', performance: [{ characterId: actor.id, lookId: 'winter' }] }
+  const line = { speaker: '我', text: '到了。', performance: [{ characterId: actor.id, lookId: 'winter', x: 25, scale: 1.4 }] }
   const project = { ...imported, scenes: [scene, { ...scene, id: 'other' }], play: { sceneId: 'snow', choices: [],
     history: [{ sceneId: 'snow', title: '雪', location: '候车亭', input: '', dialogue: [line] }] } }
   let sceneId = 'snow'
@@ -292,14 +292,37 @@ test('generated continuation validates performance against same-scene history an
     const prompt = String(init?.body)
     expect(prompt).toContain('happy')
     expect(prompt).not.toMatch(/aGlkZGVu|winter-only/)
+    expect(JSON.parse(String(init?.body)).messages.at(-1).content).toContain('"x":25,"y":100,"scale":1.4')
     return chat({ sceneId, title: '雪', location: '候车亭', dialogue: [
-      { speaker: '我', text: '看那边。', performance: [{ characterId: actor.id, expressionId: 'happy' }] },
+      { speaker: '我', text: '看那边。', performance: [{ characterId: actor.id, expressionId: 'happy', visible: false, x: 0 }] },
     ], choices: ['追上列车', '挥手', '继续等待'] })
   })
   try {
     const next = await generateNext(project, '回头', settings)
-    expect(next.turn.dialogue[0]?.performance).toEqual([{ characterId: actor.id, expressionId: 'happy' }])
+    expect(next.turn.dialogue[0]?.performance).toEqual([{ characterId: actor.id, expressionId: 'happy', visible: false, x: 0 }])
     sceneId = 'other'
     await expect(generateNext(project, '去下一站', settings)).rejects.toThrow('没有表情')
+  } finally { mock.mockRestore() }
+})
+
+test('native strict scene revisions can patch one initial coordinate without replacing another actor or the dialogue', async () => {
+  const project = await importFile(empty, jsonFile(card))
+  const first = project.characters[0]!, second = { ...first, id: 'second' }
+  project.characters.push(second)
+  project.scenes.push({ id: 'stage', title: '月台', location: '', summary: '', backgroundPrompt: '', backgroundUrl: '', dialogue: [], choices: [],
+    castIds: [first.id, second.id], initialStaging: [{ characterId: first.id, x: 45, scale: 1.8 }, { characterId: second.id, zIndex: -3 }] })
+  const mock = spyOn(transport, 'fetch').mockImplementation(async (_url, init) => {
+    const schema = JSON.parse(String(init?.body)).text.format.schema
+    expect(schema.required).toContain('initialStaging')
+    const output = Object.fromEntries(schema.required.map((key: string) => [key, null]))
+    output.initialStaging = [{ characterId: first.id, x: 0, visible: false, y: null, scale: null, zIndex: null }]
+    return Response.json({ created_at: 1, output: [{ type: 'message', role: 'assistant', id: 'r',
+      content: [{ type: 'output_text', annotations: [], text: JSON.stringify(output) }] }], usage: { input_tokens: 1, output_tokens: 1 } })
+  })
+  try {
+    const updated = await authorWithAI(project, { kind: 'scene', itemId: 'stage', instruction: '开场时让第一位演员在最左端候场' },
+      { ...settings, provider: 'openai', apiKey: 'mock-key' })
+    expect(updated.scenes[0]!.initialStaging).toEqual([{ characterId: first.id, x: 0, visible: false, scale: 1.8 }, { characterId: second.id, zIndex: -3 }])
+    expect(project.scenes[0]!.initialStaging![0]!.x).toBe(45)
   } finally { mock.mockRestore() }
 })

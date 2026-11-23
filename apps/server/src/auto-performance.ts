@@ -1,4 +1,4 @@
-import { getGameTime, getCurrentMinutes, getPerformanceLines, getSceneCast, hasExpression, hasMotion, hasPerformanceOptions, resolvePerformance, type PerformanceCue, type PortraitMedia, type Project } from '@galgame/shared'
+import { getGameTime, getCurrentMinutes, getPerformanceLines, getSceneCast, hasExpression, hasMotion, hasPerformanceOptions, resolvePerformance, resolveStagePlacement, type PerformanceCue, type PortraitMedia, type Project } from '@galgame/shared'
 import { z } from 'zod'
 import { generate } from './ai'
 import { characterContext } from './asset-context'
@@ -45,22 +45,25 @@ export async function directUnscoredLine(project: Project, visible: VisibleLine,
     cast: cast.map(actor => {
       const { id, name, looks, personality } = characterContext(actor)
       const { lookId, expressionId } = resolvePerformance(actor, preceding, preceding.length - 1)
-      return { id, name, personality, looks, current: { lookId, expressionId } }
+      return { id, name, personality, looks, current: { lookId, expressionId, ...resolveStagePlacement(scene, id, preceding, preceding.length - 1) } }
     }),
   }
   const { performance } = await generate(settings, z.object({ performance: z.array(z.object(cueFields(settings))) }),
-    '为当前这一句视觉小说对白安排演出，从 cast 的实际目录选择造型、表情或动作。结合上一句、说话者和听众的反应。' +
-    '只给需要变化的在场角色指派指令，每人最多一条。自然延续时返回空数组。普通情绪变化优先用表情，有剧情依据才换装。' +
+    '为当前这一句视觉小说对白安排演出，可按剧情编排演员入场、退场、走位、远近或前后层级，也可从 cast 目录选择造型、表情或动作。结合上一句、说话者和听众的反应。' +
+    '只给需要变化的在场角色指派指令，每人最多一条，只填写相对于当前状态变化的字段。自然延续时返回空数组。普通情绪变化优先用表情，有剧情依据才换装。' +
     '\n舞台资料：' + JSON.stringify(context), signal)
   signal.throwIfAborted()
   const next = { ...line, performance: normalizePerformance(performance) ?? [] }
   validatePerformance(project, scene, [next], preceding)
-  next.performance = next.performance.filter(cue => {
-    if (cue.lookId === undefined) return true
+  next.performance = next.performance.flatMap(cue => {
+    if (cue.lookId === undefined) return [cue]
     const actor = cast.find(actor => actor.id === cue.characterId)!
     const original = resolvePerformance(actor, preceding, preceding.length - 1).look
     const proposed = actor.looks?.find(look => look.id === cue.lookId) ?? actor
-    return canInherit(actor.id, original, proposed, future)
+    if (canInherit(actor.id, original, proposed, future)) return [cue]
+    // Preserve independent blocking when the outfit would break a later authored expression.
+    const { lookId: _look, expressionId: _expression, motion: _motion, ...placement } = cue
+    return Object.keys(placement).length > 1 ? [placement] : []
   })
   turn.dialogue[visible.lineIndex] = next
   return project

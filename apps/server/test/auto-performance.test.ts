@@ -69,3 +69,33 @@ test('continuing the same scene inherits a look and expression, without replayin
   const returned = getPerformanceLines({sceneId:'a',history:[first,elsewhere,later],choices:[]},later,0)
   expect(resolvePerformance(actor,returned.lines,returned.index)).toMatchObject({lookId:'',expressionId:''})
 })
+
+test('automatic staging can move an actor with only one static portrait', async () => {
+  const project = createDemoProject()
+  const scene = project.scenes.find(entry => entry.id === project.play!.sceneId)!
+  const actor = project.characters[0]!
+  actor.looks = []; actor.imageExpressions = []; actor.live2dCatalog = undefined
+  actor.portraitType = 'image'; actor.portraitUrl = '/single.webp'
+  scene.visualMode = 'layered'; scene.castIds = [actor.id]
+  scene.initialStaging = [{ characterId: actor.id, visible: false, x: 0, y: 70, scale: 0.7 }]
+  project.play!.history[0]!.dialogue = [{ speaker: '旁白', text: '她走上月台。' }]
+  const store = new StudioStore(':memory:', project)
+  const app = createApp(store)
+  saveSettings(store.db, { provider: 'compatible', baseURL: 'http://model.test/v1', model: 'test', imageEndpoint: '' })
+  const transport: { fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> } = globalThis
+  const model = spyOn(transport, 'fetch').mockImplementation(async (_url, init) => {
+    const prompt = JSON.parse(String(init?.body)).messages.at(-1).content
+    expect(prompt).toContain('"visible":false,"x":0,"y":70,"scale":0.7,"zIndex":0')
+    expect(prompt).not.toContain('single.webp')
+    return Response.json({ id: 's', model: 'test', created: 1, choices: [{ index: 0, message: { role: 'assistant',
+      content: JSON.stringify({ performance: [{ characterId: actor.id, visible: true, x: 30, zIndex: 0 }] }) }, finish_reason: 'stop' }] })
+  })
+  try {
+    const response = await app.handle(new Request('http://localhost/api/projects/' + project.id + '/play/perform', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sceneId: scene.id, turnNumber: 1, lineIndex: 0 }),
+    }))
+    expect(response.status).toBe(200)
+    expect(model).toHaveBeenCalledTimes(1)
+    expect(store.read(project.id).project.play!.history[0]!.dialogue[0]!.performance).toEqual([{ characterId: actor.id, visible: true, x: 30, zIndex: 0 }])
+  } finally { model.mockRestore(); store.db.close() }
+})

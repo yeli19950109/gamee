@@ -17,7 +17,12 @@ const character = t.Object({
   id: value, name: value, description: string, personality: string, firstMessage: string,
   scenario: t.Optional(string), dialogueExample: t.Optional(string), portraitPrompt: string, source,
 })
+const placement = {
+  visible: t.Optional(t.Boolean()), x: t.Optional(t.Number({ minimum: 0, maximum: 100 })), y: t.Optional(t.Number({ minimum: 0, maximum: 100 })),
+  scale: t.Optional(t.Number({ minimum: 0.1, maximum: 3 })), zIndex: t.Optional(t.Integer({ minimum: -20, maximum: 20 })),
+}
 const performance = t.Optional(t.Array(t.Object({
+  ...placement,
   characterId: value, lookId: t.Optional(string), expressionId: t.Optional(string), motion: t.Optional(motion),
 })))
 const lore = t.Object({ id: value, title: value, keys: t.Array(string), content: string, enabled: t.Boolean(), source })
@@ -28,6 +33,7 @@ const scene = t.Object({
   phaseBackgrounds: t.Optional(phaseImages), phaseCgs: t.Optional(phaseImages), cgUrl: t.Optional(string),
   visualMode: t.Optional(t.Union([t.Literal('cg'), t.Literal('layered')])),
   castMode: t.Optional(t.Union([t.Literal('together'), t.Literal('speaking')])), castIds: t.Optional(t.Array(value)),
+  initialStaging: t.Optional(t.Array(t.Object({ characterId: value, ...placement }))),
   dialogue: t.Array(t.Object({ speaker: string, text: string, characterId: t.Optional(string), performance })),
   choices: t.Array(t.Object({ text: value, targetSceneId: t.Optional(string) })),
 })

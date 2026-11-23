@@ -263,3 +263,25 @@ test('invented stage performance assets cannot be committed by a director summar
   expect(changes.at(-1)).toMatchObject({ type: 'error' })
   expect(store.read(project.id).revision).toBe(0)
 })
+
+test('the director patches initial and live blocking independently, with false and zero preserved', async () => {
+  const sceneId = project.play!.sceneId
+  await store.edit(project.id, draft => {
+    const scene = draft.scenes.find(scene => scene.id === sceneId)!
+    scene.initialStaging = [{ characterId: 'director-actor', scale: 1.2, x: 40 }]
+    const turn = draft.play!.history.at(-1)!
+    turn.dialogue[1]!.performance = [{ characterId: 'director-actor', x: 73, zIndex: 3 }]
+    return draft
+  })
+  model((round, messages) => {
+    if (round === 1) return action('writeScene', { id: sceneId, initialStaging: [{ characterId: 'director-actor', visible: false, x: 0 }] })
+    if (round === 2) return action('setStagePerformance', { characterId: 'director-actor', visible: true, y: 0, zIndex: 0 })
+    if (round === 3) return action('inspectProject', {})
+    expect(messages.at(-1)?.content).toContain('"visible":true,"x":73,"y":0,"scale":1.2,"zIndex":0')
+    return finish('已编排登场。')
+  })
+  const output = await events(await chat('开场隐藏演员，再让她从当前位置登场'))
+  expect(output.at(-1)?.type).toBe('done')
+  expect(output[0]).toMatchObject({ type: 'step', preview: { scene: { initialStaging: [{ characterId: 'director-actor', visible: false, x: 0, scale: 1.2 }] } } })
+  expect(output[1]).toMatchObject({ type: 'step', preview: { turn: { dialogue: [{}, { performance: [{ characterId: 'director-actor', visible: true, x: 73, y: 0, zIndex: 0 }] }] } } })
+})

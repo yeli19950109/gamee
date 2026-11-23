@@ -44,8 +44,28 @@ export function createDemoProject(): Project {
       id: 'archive', title: '迟到的邮戳', location: '雾岛车站 · 值班室',
       summary: '你们借值班室的灯拆开信。邮戳上盖着明天的日期，纸页里夹着一张返程车票。',
       visualMode: 'layered', castMode: 'together', castIds: [keeper.id, mio.id],
+      initialStaging: [
+        { characterId: keeper.id, visible: false, x: 15, y: 98, scale: 0.9, zIndex: 0 },
+        { characterId: mio.id, x: 63, y: 100, scale: 0.97, zIndex: 1 },
+      ],
       backgroundUrl: '/art/archive.webp', backgroundPrompt: '木制值班室，暮蓝海面映在敞开的窗框，桌上一盏暖黄台灯和一摞旧信。',
-      dialogue: [{ speaker: '旁白', text: '灯光透过薄薄的信纸。你认出那行歪斜的字，是小时候的自己写的。' }, { speaker: keeper.name, characterId: keeper.id, performance: [{ characterId: mio.id, expressionId: 'smile' }], text: '那天是我盖的邮戳。澪说，写信的人总有一天会回来取。' }, { speaker: mio.name, characterId: mio.id, text: '你说过，如果有一天忘了这里，就请我替你保管回来的车票。' }],
+      dialogue: [
+        { speaker: '旁白', text: '灯光透过薄薄的信纸。你认出那行歪斜的字，是小时候的自己写的。' },
+        {
+          speaker: keeper.name, characterId: keeper.id, text: '那天是我盖的邮戳。澪说，写信的人总有一天会回来取。',
+          performance: [
+            { characterId: keeper.id, visible: true, x: 39, y: 100, scale: 1.06, zIndex: 2 },
+            { characterId: mio.id, expressionId: 'smile' },
+          ],
+        },
+        {
+          speaker: mio.name, characterId: mio.id, text: '你说过，如果有一天忘了这里，就请我替你保管回来的车票。',
+          performance: [
+            { characterId: keeper.id, visible: false, x: 17, scale: 0.9 },
+            { characterId: mio.id, x: 50, scale: 1.04, zIndex: 3 },
+          ],
+        },
+      ],
       choices: [{ text: '带着车票去海边', targetSceneId: 'coast' }, { text: '询问当年的约定', targetSceneId: 'promise' }],
     },
     {

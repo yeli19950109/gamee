@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
-import { getCurrentMinutes, getGameTime, getPerformanceLines, resolvePerformance, getSceneCast, getSpeakingCharacterId, type Choice, type Dialogue, type PerformanceCue, type Project, type Scene, type StagePreview } from '@galgame/shared'
+import { getCurrentMinutes, getGameTime, getPerformanceLines, resolvePerformance, resolveStagePlacement, getSceneCast, getSpeakingCharacterId, type Choice, type Dialogue, type PerformanceCue, type Project, type Scene, type StagePreview } from '@galgame/shared'
 import { characterContext, sceneContext } from './asset-context'
 import { HttpError } from './errors'
 import { validatePerformance, validatePerformanceEdits } from './performance'
@@ -31,7 +31,7 @@ export function stageContext(project: Project, index: number) {
   const timeline = getPerformanceLines(play, turn, lineIndex)
   const currentPerformance = cast.map(actor => {
     const { lookId, expressionId, motion } = resolvePerformance(actor, timeline.lines, timeline.index)
-    return { characterId: actor.id, lookId, expressionId, motion }
+    return { characterId: actor.id, lookId, expressionId, motion, ...resolveStagePlacement(scene, actor.id, timeline.lines, timeline.index) }
   })
   const offstageSpeakers = project.characters.filter(person => !cast.includes(person)
     && turn.dialogue.some(line => line.characterId ? line.characterId === person.id : line.speaker === person.name))

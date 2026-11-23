@@ -4,14 +4,14 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { generateText, Output } from 'ai'
 import { z } from 'zod'
-import { DEFAULT_TIME_SETTINGS, getPerformanceLines, getSceneCastIds, getCurrentMinutes, getGameTime, getNextMinutes, type AIRequest, type Character, type Choice, type Dialogue, type LoreEntry, type Project, type Scene, type Turn } from '@galgame/shared'
+import { DEFAULT_TIME_SETTINGS, getPerformanceLines, getSceneCastIds, resolveStagePlacement, getCurrentMinutes, getGameTime, getNextMinutes, type AIRequest, type Character, type Choice, type Dialogue, type LoreEntry, type Project, type Scene, type Turn } from '@galgame/shared'
 import { characterContext, sceneContext } from './asset-context'
-import { normalizePerformance, performanceSchema, validatePerformance, validateSceneEdits } from './performance'
+import { initialStagingSchema, patchInitialStaging, normalizePerformance, performanceSchema, validatePerformance, validateSceneEdits } from './performance'
 import { renderPortrait, renderSceneImage } from './items'
 import { HttpError } from './errors'
 import type { ServerSettings } from './settings'
 
-const system = '你是 GalGame 编剧和美术设定师。请用作者使用的语言创作，默认使用简体中文。延续当前角色的语言习惯、人物关系、世界观和已发生的事件。台词适合逐句显示在视觉小说的对话框。可用 performance 为任意在场角色编排造型、表情和单次动作，只使用角色 looks 目录中已登记的 ID 和动作。缺省继承，换造型重置表情。'
+const system = '你是 GalGame 编剧和美术设定师。请用作者使用的语言创作，默认使用简体中文。延续当前角色的语言习惯、人物关系、世界观和已发生的事件。台词适合逐句显示在视觉小说的对话框。可用 performance 为任意在场角色编排造型、表情和单次动作，只使用角色 looks 目录中已登记的 ID 和动作。缺省继承，换造型重置表情。为入场、退场和走位编排 visible/x/y/scale/zIndex，仅填写变化字段。坐标为角色底部中心相对于表演区的百分比，y=100 为底边。'
 // Keep content constraints local so strict model APIs can share the same wire schema.
 const requiredText = z.string().refine(value => value.trim().length > 0, '需要非空文本')
 function nullableField<T extends z.ZodType>(field: T, settings: ServerSettings) {
@@ -58,6 +58,7 @@ function sceneFields(settings: ServerSettings) {
     visualMode: nullableField(z.enum(['cg', 'layered']), settings),
     castMode: nullableField(z.enum(['together', 'speaking']), settings),
     castIds: nullableField(z.array(z.string()), settings).describe('从左到右的出场角色 ID'),
+    initialStaging: initialStagingSchema(settings),
     choices: z.array(z.object({
       text: requiredText,
       targetSceneId: z.string().nullable().describe('指向已有场景的 ID，自由续写用 null'),
@@ -193,10 +194,9 @@ export async function authorWithAI(project: Project, request: AIRequest, setting
       } else if (!scene.castIds && fields.portraitCharacterId != null) {
         scene.portraitCharacterId = project.characters.find(person => person.id === fields.portraitCharacterId)?.id
       }
-      if (fields.dialogue) {
-        scene.dialogue = resolveLines(project, fields.dialogue)
-        validateSceneEdits(project, scene, current)
-      }
+      patchInitialStaging(scene, fields.initialStaging)
+      if (fields.dialogue) scene.dialogue = resolveLines(project, fields.dialogue)
+      validateSceneEdits(project, scene, current)
       if (fields.choices) scene.choices = fields.choices.map(choice => ({
         text: choice.text, targetSceneId: project.scenes.find(s => s.id === choice.targetSceneId)?.id,
       }))
@@ -238,6 +238,11 @@ function playContext(project: Project, input: string) {
   const play = project.play
   if (!play) throw new HttpError(400, '请先开始试玩')
   const current = project.scenes.find(scene => scene.id === play.sceneId)
+  const turn = play.history.at(-1)
+  const timeline = turn ? getPerformanceLines(play, turn, turn.dialogue.length - 1) : { lines: [], index: -1 }
+  const currentPlacement = current && getSceneCastIds(current).map(characterId => ({
+    characterId, ...resolveStagePlacement(current, characterId, timeline.lines, timeline.index),
+  }))
   const recent = [current?.title, current?.location, current?.summary, ...play.history.slice(-3).flatMap(turn =>
     [turn.input, ...turn.dialogue.flatMap(line => [line.speaker, line.text])]), input].join('\n')
   const lore = project.lore.filter(entry => {
@@ -253,8 +258,8 @@ function playContext(project: Project, input: string) {
     worldview: project.worldview,
     characters: project.characters.map(characterContext),
     lore: lore.map(bookContext),
-    locations: project.scenes.map(scene => ({ id: scene.id, title: scene.title, location: scene.location, summary: scene.summary, castIds: getSceneCastIds(scene) })),
-    currentScene: current && sceneContext(current),
+    locations: project.scenes.map(scene => ({ id: scene.id, title: scene.title, location: scene.location, summary: scene.summary, castIds: getSceneCastIds(scene), castMode: scene.castMode, initialStaging: scene.initialStaging })),
+    currentScene: current && sceneContext(current), currentPlacement,
     currentTime: getGameTime(getCurrentMinutes(project)),
     minutesPerTurn: (project.timeSettings ?? DEFAULT_TIME_SETTINGS).minutesPerTurn,
     history: play.history,

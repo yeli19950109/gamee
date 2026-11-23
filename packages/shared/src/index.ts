@@ -14,8 +14,17 @@ export interface PortraitLook extends PortraitMedia {
   name: string
   portraitType: 'image' | 'gif' | 'live2d'
 }
-export interface PerformanceCue {
+export interface StagePlacement {
+  visible?: boolean
+  x?: number
+  y?: number
+  scale?: number
+  zIndex?: number
+}
+export interface StageActorPlacement extends StagePlacement {
   characterId: string
+}
+export interface PerformanceCue extends StageActorPlacement {
   lookId?: string
   expressionId?: string
   motion?: Live2DMotion
@@ -69,6 +78,7 @@ export interface Scene {
   cgUrl?: string
   phaseCgs?: Partial<Record<GamePhase, string>>
   castIds?: string[]
+  initialStaging?: StageActorPlacement[]
   castMode?: 'together' | 'speaking'
   portraitCharacterId?: string
   dialogue: Dialogue[]
@@ -159,6 +169,7 @@ export type StageChatEvent =
   | { type: 'error'; message: string }
 
 export { parseLive2DCatalog } from './live2d-catalog'
+export { getDefaultStagePlacement, resolveStagePlacement } from './stage-placement'
 export { resolvePerformance, hasExpression, hasMotion } from './performance'
 export { getSceneCastIds, getSceneCast, getSpeakingCharacterId } from './cast'
 export { DEFAULT_TIME_SETTINGS, getGameTime, getCurrentMinutes, getNextMinutes, restoreGameTime } from './time'
