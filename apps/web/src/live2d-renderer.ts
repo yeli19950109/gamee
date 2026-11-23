@@ -1,6 +1,66 @@
 import { Renderer } from '@pixi/core'
 import { TextureCache } from '@pixi/utils'
-import { Cubism4ModelSettings, Live2DFactory, Live2DModel } from 'pixi-live2d-display/cubism4'
+import { Cubism4ModelSettings, Live2DFactory, Live2DModel, MotionPriority } from 'pixi-live2d-display/cubism4'
+import type { Live2DMotion } from '@galgame/shared'
+
+export interface PortraitControls {
+  playMotion(motion?: Live2DMotion): Promise<void>
+  setExpression(name?: string): Promise<void>
+}
+
+function portraitControls(model: Live2DModel, signal: AbortSignal): PortraitControls {
+  const manager = model.internalModel.motionManager
+  let motionVersion = 0
+  let expressionVersion = 0
+  let starting = Promise.resolve()
+  return {
+    async playMotion(motion) {
+      if (signal.aborted) return
+      const version = ++motionVersion
+      // Invalidate a pending start (e.g. waiting on audio) without stopping an active one-shot.
+      manager.state.setReserved(undefined, undefined, MotionPriority.NONE)
+      if (!motion) return
+      const { group, index } = motion
+      const loaded = await manager.loadMotion(group, index)
+      if (signal.aborted || version !== motionVersion) return
+      if (!loaded) throw new Error(`无法加载动作 ${group}[${index}]`)
+      const start = starting.then(async () => {
+        if (signal.aborted || version !== motionVersion) return
+        // FORCE alone cannot restart the currently playing group/index.
+        manager.stopAllMotions()
+        const played = await manager.startMotion(group, index, MotionPriority.FORCE)
+        if (!played && !signal.aborted && version === motionVersion) throw new Error(`无法播放动作 ${group}[${index}]`)
+      })
+      starting = start.catch(() => {})
+      await start
+    },
+    async setExpression(name) {
+      if (signal.aborted) return
+      const version = ++expressionVersion
+      const expressions = manager.expressionManager
+      if (!expressions) {
+        if (name) throw new Error(`模型没有表情「${name}」`)
+        return
+      }
+      // Invalidate the preceding name even if this cue restores the default face.
+      expressions.reserveExpressionIndex = -1
+      if (name) {
+        const index = expressions.getExpressionIndex(name)
+        if (index >= 0) {
+          const applied = await expressions.setExpression(index)
+          if (signal.aborted || version !== expressionVersion) return
+          if (applied || expressions.expressions[index] === expressions.currentExpression) return
+        }
+      }
+      // Cubism's resetExpression() alone leaves currentExpression pointing to the old face.
+      if (expressions.currentExpression !== expressions.defaultExpression) {
+        expressions.currentExpression = expressions.defaultExpression
+        expressions.restoreExpression()
+      }
+      if (name) throw new Error(`无法加载表情「${name}」`)
+    },
+  }
+}
 
 interface Surface {
   canvas: HTMLCanvasElement
@@ -101,6 +161,7 @@ export async function showPortrait(canvas: HTMLCanvasElement, src: string, signa
       frame = requestAnimationFrame(tick)
     }
     signal.addEventListener('abort', release, { once: true })
+    return portraitControls(model, signal)
   } catch (error) {
     release()
     throw error
