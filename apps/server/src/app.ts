@@ -75,9 +75,10 @@ export function createApp(store: StudioStore) {
       })
       return { ...result, project }
     }, { body: t.Object({ instruction: t.String() }) })
-    .post('/api/projects/:id/play/perform', ({ params, body, request, server }) => {
+    .post('/api/projects/:id/play/perform', async ({ params, body, request, server }) => {
       server?.timeout(request, 0)
-      return store.edit(params.id, project => directUnscoredLine(project, body, settings(), request.signal))
+      const project = await store.edit(params.id, project => directUnscoredLine(project, body, settings(), request.signal))
+      return { updatedAt: project.updatedAt, play: project.play }
     }, { body: t.Object({ sceneId: t.String(), turnNumber: t.Integer({ minimum: 1 }), lineIndex: t.Integer({ minimum: 0 }) }) })
     .post('/api/projects/:id/play/chat', ({ params, body, request, server }) => {
       const instruction = body.instruction.trim()

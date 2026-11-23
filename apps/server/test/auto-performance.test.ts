@@ -1,5 +1,5 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test'
-import { createDemoProject, getPerformanceLines, resolvePerformance, type Project, type Turn } from '@galgame/shared'
+import { createDemoProject, getPerformanceLines, resolvePerformance, type PerformanceCue, type Project, type Turn } from '@galgame/shared'
 import { createApp } from '../src/app'
 import { saveSettings } from '../src/settings'
 import { StudioStore } from '../src/store'
@@ -17,7 +17,7 @@ test('automatic direction scores only unplanned lines, reuses saved decisions, a
   const app = createApp(store)
   saveSettings(store.db, { provider:'compatible', baseURL:'http://model.test/v1', model:'test', imageEndpoint:'' })
   const transport: {fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>} = globalThis
-  const decisions = [{ characterId:'mio', lookId:'raincoat', expressionId:'smile' }]
+  const decisions: PerformanceCue[] = [{ characterId:'mio', lookId:'raincoat', expressionId:'smile' }]
   const model = spyOn(transport, 'fetch').mockImplementation(async (_url, init) => {
     expect(String(init?.body)).toContain('下起了雨')
     expect(String(init?.body)).not.toContain('.webp')
@@ -32,14 +32,29 @@ test('automatic direction scores only unplanned lines, reuses saved decisions, a
     expect(model).not.toHaveBeenCalled()
     const result = await perform(0)
     expect(result.status).toBe(200)
-    const saved = (await result.json()) as Project
+    const saved = (await result.json()) as Pick<Project, 'updatedAt' | 'play'>
     expect(saved.play!.history[0]!.dialogue[0]!.performance).toEqual(decisions)
-    expect(saved.scenes.find(s => s.id === scene.id)!.dialogue[0]!.performance).toBeUndefined()
+    expect(saved).not.toHaveProperty('characters')
+    expect(store.read(project.id).project.scenes.find(s => s.id === scene.id)!.dialogue[0]!.performance).toBeUndefined()
     expect((await perform(0)).status).toBe(200)
     expect(model).toHaveBeenCalledTimes(1)
     decisions[0]!.lookId = 'invented'
     expect((await perform(2)).status).toBe(422)
     expect(store.read(project.id).project.play!.history[0]!.dialogue[2]!.performance).toBeUndefined()
+
+    // The author scored a later smile unique to the default outfit.
+    await store.edit(project.id, doc => {
+      const lines = doc.play!.history[0]!.dialogue
+      delete lines[0]!.performance
+      lines[1]!.performance = [{ characterId:'mio', expressionId:'smile' }]
+      doc.characters[0]!.looks![0]!.imageExpressions = []
+      return doc
+    })
+    decisions[0] = { characterId:'mio', lookId:'raincoat' }
+    expect((await perform(0)).status).toBe(200)
+    const directed = store.read(project.id).project.play!.history[0]!.dialogue
+    expect(directed[0]!.performance).toEqual([])
+    expect(directed[1]!.performance).toEqual([{ characterId:'mio', expressionId:'smile' }])
   } finally { store.db.close() }
 })
 

@@ -1,4 +1,4 @@
-import { getGameTime, getCurrentMinutes, getPerformanceLines, getSceneCast, hasPerformanceOptions, resolvePerformance, type Project } from '@galgame/shared'
+import { getGameTime, getCurrentMinutes, getPerformanceLines, getSceneCast, hasExpression, hasMotion, hasPerformanceOptions, resolvePerformance, type PerformanceCue, type PortraitMedia, type Project } from '@galgame/shared'
 import { z } from 'zod'
 import { generate } from './ai'
 import { characterContext } from './asset-context'
@@ -10,6 +10,17 @@ interface VisibleLine {
   sceneId: string
   turnNumber: number
   lineIndex: number
+}
+
+// An automatic costume change must still allow the next scripted reaction on that costume.
+function canInherit(actorId: string, original: PortraitMedia, proposed: PortraitMedia, future: PerformanceCue[]) {
+  for (const cue of future) {
+    if (cue.characterId !== actorId) continue
+    if (cue.lookId !== undefined) break
+    if (cue.expressionId && hasExpression(original, cue.expressionId) && !hasExpression(proposed, cue.expressionId)) return false
+    if (cue.motion && hasMotion(original, cue.motion) && !hasMotion(proposed, cue.motion)) return false
+  }
+  return true
 }
 
 export async function directUnscoredLine(project: Project, visible: VisibleLine, settings: ServerSettings, signal: AbortSignal) {
@@ -27,9 +38,10 @@ export async function directUnscoredLine(project: Project, visible: VisibleLine,
 
   const { lines, index } = getPerformanceLines(play, turn, visible.lineIndex)
   const preceding = lines.slice(0, index)
+  const future = turn.dialogue.slice(visible.lineIndex + 1).flatMap(line => line.performance ?? [])
   const context = {
     story: project.synopsis, worldview: project.worldview, scene: turn.title, location: turn.location,
-    time: getGameTime(getCurrentMinutes(project)), action: turn.input, previousLines: preceding.slice(-6), currentLine: line,
+    time: getGameTime(getCurrentMinutes(project)), action: turn.input, previousLines: preceding.slice(-6), currentLine: line, upcomingCues: future,
     cast: cast.map(actor => {
       const { id, name, looks, personality } = characterContext(actor)
       const { lookId, expressionId } = resolvePerformance(actor, preceding, preceding.length - 1)
@@ -43,6 +55,13 @@ export async function directUnscoredLine(project: Project, visible: VisibleLine,
   signal.throwIfAborted()
   const next = { ...line, performance: normalizePerformance(performance) ?? [] }
   validatePerformance(project, scene, [next], preceding)
+  next.performance = next.performance.filter(cue => {
+    if (cue.lookId === undefined) return true
+    const actor = cast.find(actor => actor.id === cue.characterId)!
+    const original = resolvePerformance(actor, preceding, preceding.length - 1).look
+    const proposed = actor.looks?.find(look => look.id === cue.lookId) ?? actor
+    return canInherit(actor.id, original, proposed, future)
+  })
   turn.dialogue[visible.lineIndex] = next
   return project
 }

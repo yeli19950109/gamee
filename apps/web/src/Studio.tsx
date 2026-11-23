@@ -1,10 +1,13 @@
-import { useEffect, useId, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, BookOpen, Clapperboard, FileText, Image as ImageIcon, Plus, Save, Sparkles, Trash2, Upload, UsersRound, X } from 'lucide-react'
-import { DEFAULT_TIME_SETTINGS, getGameTime, getSceneCastIds, type AIKind, type Character, type Dialogue, type GamePhase, type ItemKind, type LoreEntry, type Project, type Scene } from '@galgame/shared'
+import { DEFAULT_TIME_SETTINGS, getGameTime, getSceneCastIds, type AIKind, type Character, type Dialogue, type GamePhase, type ItemKind, type Live2DCatalog, type LoreEntry, type Project, type Scene } from '@galgame/shared'
 import { api } from './api'
 import './studio.css'
 
-import Live2DPortrait from './Live2DPortrait'
+import { Field, ImageField, type UploadArt } from './StudioFields'
+import CharacterLooks, { type ModelActions } from './CharacterLooks'
+import PerformanceEditor from './PerformanceEditor'
+import { readLive2DCatalog } from './live2d-catalog'
 
 export type StudioTab = 'project' | ItemKind
 type Props = {
@@ -71,18 +74,6 @@ function newDraft(kind: ItemKind): Draft {
   return { kind, item: { id, title: '新场景', location: '', summary: '', dialogue: [], choices: [], backgroundUrl: '', backgroundPrompt: '' } }
 }
 
-function Field({ label, value, onChange, rows, placeholder, action }: {
-  label: string; value: string; onChange: (value: string) => void; rows?: number; placeholder?: string; action?: ReactNode
-}) {
-  const id = useId()
-  return <div className="edit-field">
-    <div className="edit-subhead"><label className="edit-label" htmlFor={id}>{label}</label>{action}</div>
-    {rows
-      ? <textarea id={id} rows={rows} value={value} placeholder={placeholder} onChange={event => onChange(event.target.value)} />
-      : <input id={id} value={value} placeholder={placeholder} onChange={event => onChange(event.target.value)} />}
-  </div>
-}
-
 function Subsection({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   return <section className="edit-subsection"><div className="edit-subhead"><h3>{title}</h3>{action}</div>{children}</section>
 }
@@ -91,35 +82,7 @@ function AIButton({ label, onClick }: { label: string; onClick: () => void }) {
   return <button type="button" className="edit-btn ai" onClick={onClick}><Sparkles size={14} />{label}</button>
 }
 
-type UploadArt = (file: File, applyUrl: (url: string) => void) => void
-
-type UploadModel = (files: File[], applyUrl: (url: string) => void) => void
 type ArtActions = { onAI: () => void; onGenerate: () => void; onUpload: UploadArt }
-
-function ImageField({ label, url, onUrl, onUpload, defaultUrl, accept = 'image/*' }: {
-  label: string; url: string; onUrl: (url: string) => void; onUpload: UploadArt; defaultUrl?: string; accept?: string
-}) {
-  const input = useRef<HTMLInputElement>(null)
-  const embedded = url.startsWith('data:')
-  const [failedUrl, setFailedUrl] = useState<string>()
-  const source = url || defaultUrl
-  const preview = source === failedUrl ? (defaultUrl !== failedUrl ? defaultUrl : undefined) : source
-  return <div className="art-editor">
-    {preview ? <img className="edit-art-preview" src={preview} alt={label} onError={preview === source ? () => setFailedUrl(source) : undefined} /> : <div className="edit-art-preview edit-art-empty"><ImageIcon size={24} /></div>}
-    <div className="art-editor-content">
-      <Field label={label.endsWith('CG') ? label + ' 地址' : label + '地址'} value={embedded ? '' : url} onChange={onUrl} placeholder={embedded ? '已嵌入本地文件，可填写地址替换' : 'https://…'} />
-      <div className="art-editor-tools">
-        <input hidden type="file" ref={input} aria-label={'上传' + label} accept={accept} onChange={event => {
-          const file = event.target.files?.[0]
-          event.target.value = ''
-          if (file) onUpload(file, onUrl)
-        }} />
-        <button className="edit-btn" type="button" onClick={() => input.current?.click()}><Upload size={13} />上传{label}</button>
-        {url && <button className="edit-btn" type="button" onClick={() => onUrl('')}>移除{label}</button>}
-      </div>
-    </div>
-  </div>
-}
 
 function ArtGeneration({ label, prompt, onPrompt, onAI, onGenerate }: {
   label: string; prompt: string; onPrompt: (value: string) => void; onAI: () => void; onGenerate: () => void
@@ -133,32 +96,8 @@ function ArtGeneration({ label, prompt, onPrompt, onAI, onGenerate }: {
   </>
 }
 
-function Live2DField({ item, onUrl, onUpload }: { item: Character; onUrl: (url: string) => void; onUpload: UploadModel }) {
-  const input = useRef<HTMLInputElement>(null)
-  const [preview, setPreview] = useState('')
-  const url = item.live2dModelUrl ?? ''
-  const showPreview = Boolean(url && url === preview)
-  return <>
-    <Field label="Live2D 模型地址" value={url} placeholder="https://…/character.model3.json" onChange={onUrl} />
-    <div className="art-editor-tools">
-      <input type="file" hidden multiple {...{ webkitdirectory: '' }} ref={input} aria-label="选择 Live2D 模型目录" onChange={event => {
-        const files = Array.from(event.target.files ?? [])
-        event.target.value = ''
-        if (files.length) onUpload(files, modelUrl => { onUrl(modelUrl); setPreview(modelUrl) })
-      }} />
-      <button className="edit-btn" type="button" onClick={() => input.current?.click()}><Upload size={13} />导入模型目录</button>
-      <button className="edit-btn" type="button" disabled={!url.trim()} onClick={() => setPreview(showPreview ? '' : url)}>
-        {showPreview ? '关闭模型预览' : '预览模型'}
-      </button>
-    </div>
-    {showPreview && <div className="edit-model-preview">
-      <Live2DPortrait src={url} name={item.name} fallbackUrl={item.portraitUrl || undefined} />
-    </div>}
-  </>
-}
-
-function CharacterFields({ item, set, extra, onUploadModel }: {
-  item: Character; set: (item: Character) => void; extra: ArtActions; onUploadModel: UploadModel
+function CharacterFields({ item, set, extra, models }: {
+  item: Character; set: (item: Character) => void; extra: ArtActions; models: ModelActions
 }) {
   const patch = (field: keyof Character, value: string) => set({ ...item, [field]: value })
   const portraitType = item.portraitType ?? 'image'
@@ -170,16 +109,10 @@ function CharacterFields({ item, set, extra, onUploadModel }: {
     <Field label="角色背景 / 初始情境" rows={3} value={item.scenario ?? ''} onChange={value => patch('scenario', value)} />
     <Field label="开场白" rows={3} value={item.firstMessage} onChange={value => patch('firstMessage', value)} />
     <Field label="对话示例" rows={4} value={item.dialogueExample ?? ''} onChange={value => patch('dialogueExample', value)} />
-    <Subsection title="角色立绘">
-      <label className="edit-field"><span>立绘类型</span>
-        <select value={portraitType} onChange={event => set({ ...item, portraitType: event.target.value as Character['portraitType'] })}>
-          <option value="image">静态图片</option><option value="gif">动态 GIF</option><option value="live2d">Live2D 模型</option>
-        </select>
-      </label>
-      {portraitType === 'gif' && <ImageField label="GIF 立绘" url={item.gifUrl ?? ''} defaultUrl={item.portraitUrl} accept=".gif,image/gif" onUrl={url => patch('gifUrl', url)} onUpload={extra.onUpload} />}
-      {portraitType === 'live2d' && <Live2DField item={item} onUrl={url => patch('live2dModelUrl', url)} onUpload={onUploadModel} />}
-      <ImageField label={staticLabel} url={item.portraitUrl} onUrl={url => patch('portraitUrl', url)} onUpload={extra.onUpload} />
-      <ArtGeneration label={staticLabel} prompt={item.portraitPrompt} onPrompt={value => patch('portraitPrompt', value)} onAI={extra.onAI} onGenerate={extra.onGenerate} />
+    <Subsection title="角色造型">
+      <CharacterLooks actor={item} onChange={set} onUploadArt={extra.onUpload} models={models}>
+        <ArtGeneration label={staticLabel} prompt={item.portraitPrompt} onPrompt={value => patch('portraitPrompt', value)} onAI={extra.onAI} onGenerate={extra.onGenerate} />
+      </CharacterLooks>
     </Subsection>
   </div>
 }
@@ -337,6 +270,8 @@ function SceneFields({ item, set, project, onDialogueAI, extra }: { item: Scene;
           <button type="button" title="下移台词" aria-label="下移台词" className="edit-icon" disabled={index === item.dialogue.length - 1} onClick={() => set({ ...item, dialogue: reordered(item.dialogue, index, 1) })}><ArrowDown size={13} /></button>
           <button type="button" title="删除台词" aria-label="删除台词" className="edit-icon" onClick={() => set({ ...item, dialogue: item.dialogue.filter((_, i) => i !== index) })}><X size={14} /></button>
         </div>
+        <PerformanceEditor scene={item} characters={project.characters} lineIndex={index}
+          onChange={performance => updateLine(index, { performance: performance.length ? performance : undefined })} />
       </div>)}
       <div><button type="button" className="edit-btn" onClick={() => set({ ...item, dialogue: [...item.dialogue, { speaker: '旁白', text: '' }] })}><Plus size={14} />添加台词</button></div>
     </Subsection>
@@ -403,6 +338,15 @@ export default function Studio({ project, onProject, initialItemId, initialTab: 
   async function persist() {
     if (!draft) throw new Error('请先选择编辑内容')
     if (!itemName(draft).trim()) throw new Error('请填写名称后再保存')
+    if (draft.kind === 'characters') {
+      const looks = draft.item.looks ?? []
+      if (looks.some(look => !look.name.trim())) throw new Error('请为每套造型命名')
+      const media = [{ name: '默认造型', imageExpressions: draft.item.imageExpressions }, ...looks]
+      for (const look of media) {
+        const missing = look.imageExpressions?.find(entry => !entry.name.trim() || !entry.url.trim())
+        if (missing) throw new Error('请补全「' + look.name + '」中的表情差分「' + (missing.name || '未命名') + '」的名称和图片')
+      }
+    }
     if (draft.kind === 'scenes' && draft.item.choices.some(choice => !choice.text.trim())) throw new Error('请填写每个分支选项的行动文字')
     if (draft.kind === 'project') {
       const { startTime, minutesPerTurn } = draft.item
@@ -461,14 +405,20 @@ export default function Studio({ project, onProject, initialItemId, initialTab: 
       applyUrl(url)
     })
   }
-  function uploadModel(files: File[], applyUrl: (url: string) => void) {
+  function uploadModel(files: File[], apply: (url: string, catalog: Live2DCatalog) => void) {
     void run('正在导入模型目录…', async () => {
       const body = new FormData()
       for (const file of files) body.append('files', file, file.name)
       body.set('paths', JSON.stringify(files.map(file => file.webkitRelativePath || file.name)))
-      const { modelUrl } = await api<{ modelUrl: string }>('/assets/live2d', 'POST', body)
-      applyUrl(modelUrl)
+      const { modelUrl, catalog } = await api<{ modelUrl: string; catalog: Live2DCatalog }>('/assets/live2d', 'POST', body)
+      apply(modelUrl, catalog)
       setNotice('模型目录已导入，请保存角色卡以使用此模型。')
+    })
+  }
+  function readCatalog(url: string, apply: (catalog: Live2DCatalog) => void) {
+    void run('正在读取模型清单…', async () => {
+      apply(await readLive2DCatalog(url))
+      setNotice('已读取模型的动作与表情，请保存角色卡。')
     })
   }
   function remove() {
@@ -555,7 +505,7 @@ export default function Studio({ project, onProject, initialItemId, initialTab: 
                 <span className="edit-hint">开场时间在重新开始时生效。每次行动推进 0 分钟时，可在舞台手动调时。</span>
               </Subsection>
             </div>}
-            {draft.kind === 'characters' && <CharacterFields key={draft.item.id} onUploadModel={uploadModel} item={draft.item} set={item => change({ ...draft, item })} extra={{ onAI: () => showAI('portrait'), onGenerate: () => renderImage('portrait'), onUpload: uploadArt }} />}
+            {draft.kind === 'characters' && <CharacterFields key={draft.item.id} models={{ upload: uploadModel, read: readCatalog }} item={draft.item} set={item => change({ ...draft, item })} extra={{ onAI: () => showAI('portrait'), onGenerate: () => renderImage('portrait'), onUpload: uploadArt }} />}
             {draft.kind === 'lore' && <LoreFields key={revision} item={draft.item} set={item => change({ ...draft, item })} />}
             {draft.kind === 'scenes' && <SceneFields key={draft.item.id} item={draft.item} set={item => change({ ...draft, item })} project={project} onDialogueAI={() => showAI('dialogue')} extra={{ onAI: () => showAI('background'), onGenerate: () => renderImage('background'), onUpload: uploadArt }} />}
             <div className="edit-footer">

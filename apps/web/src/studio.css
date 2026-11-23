@@ -144,3 +144,18 @@ dialog.model-settings::backdrop { background: #0c0b14bd; backdrop-filter: blur(4
 .agent-step small { flex: none; }
 
 .edit-time input { color-scheme: dark; }
+.look-selector, .cue-header { display: flex; align-items: flex-end; gap: 10px; }
+.look-selector > .edit-field, .cue-header > .edit-field { flex: 1; }
+.look-selector > button { flex: none; }
+.look-media, .look-expressions, .performance-body, .cue-entry { display: grid; gap: 12px; min-width: 0; }
+.look-expressions { padding: 14px; border: 1px solid var(--edit-line); border-radius: 9px; }
+.look-expressions h4 { font-size: 14px; margin: 0; }
+.look-catalog, .line-performance { color: var(--edit-muted); font-size: 13px; }
+.look-catalog summary, .line-performance summary { width: fit-content; padding: 4px 0; cursor: pointer; color: var(--edit-accent); }
+.look-catalog dl { display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; margin: 8px 0; }
+.look-catalog dd { margin: 0; overflow-wrap: anywhere; }
+.line-performance { grid-column: 1 / -1; }
+.performance-body { padding: 8px 0; }
+.cue-entry { padding: 12px; border: 1px solid var(--edit-line); border-radius: 8px; }
+.cue-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,135px),1fr)); gap: 8px; }
+.edit-dialogue .cue-header .edit-icon { margin: 0; height: 36px; }

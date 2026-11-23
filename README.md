@@ -54,6 +54,21 @@ Live2D 使用 WebGL，按需加载 Cubism Core。在线使用默认的官方托�
 
 《雾岛来信》的开场月台使用事件 CG，选择「接过她手中的信」进入双人同屏的值班室，再选择「带着车票去海边」即可体验轮流出场。
 
+## 角色造型、表情差分与逐句演出
+
+在「角色卡 → 角色立绘」选择「新增造型」，可以为同一角色保存制服、雨衣等多套形象。每套造型独立选择静图、GIF 或 Live2D。静图和 GIF 可添加带名称的表情差分，上传与原立绘同构图、同尺寸的完整替换图，切换时人物位置会保持一致。默认造型继续使用原角色卡中的立绘。
+
+Live2D 目录导入时会记录模型自身提供的动作和表情。对已有模型或远程模型地址，点击「读取动作与表情」，可在模型预览中选择表情、播放或重播动作，最后保存角色卡。动作以组名和组内序号定位，表情使用模型清单中的名称。
+
+在「场景库 → 场景对话」展开某句的「角色演出」，为需要变化的在场角色分别指定造型、表情和本句动作。发言时也可以安排听众的反应。在连续的同场景对白和回合中，造型和表情沿用上次选择；换到另一套造型时使用其默认表情，也可在同一句指定新表情。动作在进入指定行时触发一次，可在相邻两句分别安排同一动作重播。翻回已读对白会按那一句的编排还原。
+
+舞台上有两种 AI 用法。
+
+- **自动演出**：连接模型后，在舞台菜单开启此选项。读到未编排的分层场景对白时，AI 会结合剧情、发言和角色当前状态，从已登记素材中选择演出。决定保存在当前试玩进度中，回看和刷新时直接沿用。此选项默认关闭，按浏览器和作品记忆。
+- **实时导演**：在「AI 对话」中输入「让澪保持雨衣，在听站长说话时露出释然的微笑」。工具执行时舞台立即预览，任务完成后保存，也可提前停止。仅改变一个角色的演出时，其余角色和当前台词保留。
+
+《雾岛来信》的值班室展示澪作为听众微笑，海岸场景使用她的雨后外套与对应的微笑差分。
+
 ## 接入语言模型
 
 在「模型设置」选择服务、填写模型 ID 并保存。模型 ID 以所用服务实际提供的名称为准。服务端通过 Vercel AI SDK 发起请求。[AI SDK 模型提供方文档](https://ai-sdk.dev/docs/foundations/providers-and-models)
@@ -139,5 +154,15 @@ Live2D 使用 WebGL，按需加载 Cubism Core。在线使用默认的官方托�
 > Use the supplied reference for the identity and art style of Mio. Make a polished Japanese visual novel standing character sprite of this same silver-lavender-haired young adult woman in a navy sailor-collar jacket, crimson ribbon and dark pleated skirt, gently holding a sealed cream envelope at chest height. Looking slightly towards the right. Show all of head, hair, arms, both hands and body down to mid thigh. Fine anime ink lines, layered cool violet and warm neutral shading. Tall portrait composition closely fitting the figure. Real alpha transparency around the entire figure, no visible background, no text, no frame, no cast shadow.
 
 > Create one transparent standing character sprite for an original quiet Japanese coastal railway visual novel. A kind middle-aged Japanese male stationmaster with short dark hair, thin round glasses, a weathered navy peaked railway cap with brass insignia, neat slate-blue uniform jacket and a cream shirt, holding an open letter ledger with both hands. Head turned slightly left as if talking to a visitor. Fine restrained Japanese anime linework, painterly light and subtle lilac dusk reflections, fully readable face. Tall portrait composition from entire head to mid thigh, fully inside frame, exact transparent alpha around character. No background, text, pedestal or cast shadow.
+
+**雨衣与差分**
+
+以下文件由内置 ImageGen 依据原立绘生成，已保留透明通道。[制服微笑](apps/web/public/art/mio-smile.webp) · [雨后外套](apps/web/public/art/mio-raincoat.webp) · [雨衣微笑](apps/web/public/art/mio-raincoat-smile.webp)
+
+> Edit this exact transparent Japanese visual novel sprite for a facial expression difference. Change only Mio's expression to a clearly happy, relieved smile: both eyes gently closed in smiling arcs, soft raised cheeks and a visibly smiling mouth. Match the reference character silhouette, height, camera, pose, hands and letter, hairstyle and every part of her navy uniform. Use exactly the same portrait framing, no additional props. True transparent background, no text, no frame.
+
+> Create an alternate costume for this exact transparent Japanese visual novel sprite. Mio now wears a warm butter-yellow hooded raincoat over her navy uniform, hood down behind her shoulders, navy skirt visible below. Keep the exact silver-lilac hair, face, soft neutral expression, pose, hands holding the envelope, full head-to-mid-thigh framing, anime drawing style and scale. True transparent background around the figure, no umbrella, scenery, lettering or cast shadow.
+
+> Create the matching expression variant for this exact transparent character sprite. Change only her facial expression: give Mio a bright, warm relieved smile, eyes gently closed and cheeks raised as she finally meets the person carrying her letter. Preserve her yellow raincoat, the hands and envelope, body pose, full framing, silhouette, hair, colors and scale. Use transparent alpha outside the figure. No text or background.
 
 </details>

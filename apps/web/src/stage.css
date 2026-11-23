@@ -187,3 +187,5 @@
   .vn-dialogue { min-height: 1.65em; max-height: 22dvh; font-size: 17px; margin: 5px 0 7px; }
   .vn-reader-tools { padding-top: 5px; }
 }
+
+.vn-directing { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; margin-right: 10px; color: var(--vn-muted); font-size: 12px; }

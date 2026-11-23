@@ -30,7 +30,8 @@ export function upgradeDemoStage(project: Project, demo: Project) {
   }
   // Only seed performance for the stock card that predates the cast's look library.
   const original = demo.characters.find(actor => actor.id === 'mio')
-  if (mio && original?.looks && mio.portraitUrl === original.portraitUrl && mio.looks === undefined && mio.imageExpressions === undefined) {
+  if (mio && original?.looks && mio.name === original.name && (mio.portraitType ?? 'image') === 'image'
+      && mio.portraitUrl === original.portraitUrl && mio.looks === undefined && mio.imageExpressions === undefined) {
     mio.looks = structuredClone(original.looks)
     mio.imageExpressions = structuredClone(original.imageExpressions)
     for (const scene of project.scenes) {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowLeft, ArrowUpRight, BookOpen, Check, ChevronLeft, ChevronRight, CircleAlert, Clock3, CornerDownLeft, Feather, GitBranch, LoaderCircle, MapPin, Maximize2, Menu, MessageCircle, Minimize2, Moon, Play, RefreshCw, RotateCcw, Sun, Sunrise, Sunset, X } from 'lucide-react'
-import { getCurrentMinutes, getGameTime, type Project, type Settings, type StagePreview } from '@galgame/shared'
+import { ArrowLeft, ArrowUpRight, BookOpen, Check, ChevronLeft, ChevronRight, CircleAlert, Clock3, CornerDownLeft, Feather, GitBranch, LoaderCircle, MapPin, Maximize2, Menu, MessageCircle, Minimize2, Moon, Play, RefreshCw, RotateCcw, Sun, Sunrise, Sunset, Sparkles, X } from 'lucide-react'
+import { getCurrentMinutes, getGameTime, getPerformanceLines, getSceneCast, hasPerformanceOptions, type Project, type Settings, type StagePreview } from '@galgame/shared'
 import { api } from './api'
 import Dialog from './Dialog'
 import StageChat from './StageChat'
@@ -45,6 +45,7 @@ export default function Player({ project, onProject, model, onOpenSettings, exit
   const positionKey = 'luma-line:' + project.id
   const turnKey = JSON.stringify([play?.history.length ?? 0, savedTurn?.sceneId, savedTurn?.input])
   const [position, setPosition] = useState(() => loadPosition(positionKey))
+  const [restartCount, setRestartCount] = useState(0)
   const lastIndex = position?.key === turnKey && Number.isInteger(position.index) ? position.index : 0
   const lineIndex = Math.max(0, Math.min(lastIndex, lines.length - 1))
   const savedLineIndex = Math.max(0, Math.min(lastIndex, (savedTurn?.dialogue.length ?? 0) - 1))
@@ -61,6 +62,36 @@ export default function Player({ project, onProject, model, onOpenSettings, exit
   const [day, setDay] = useState('')
   const [clock, setClock] = useState('')
   const [fullscreen, setFullscreen] = useState(false)
+  const [autoPerform, setAutoPerform] = useState(() => localStorage.getItem('luma-auto-performance:' + project.id) === 'on')
+  const [directing, setDirecting] = useState(false)
+  const connected = !!model && model.provider !== 'demo'
+  const eligible = !!scene && scene.visualMode !== 'cg' && getSceneCast(scene, project.characters).some(hasPerformanceOptions)
+  const performanceLines = turn ? getPerformanceLines(play, turn, lineIndex).lines : []
+
+  useEffect(() => {
+    if (!autoPerform || !connected || !eligible || panel || busy || !play || !savedTurn) return
+    const line = savedTurn.dialogue[savedLineIndex]
+    if (!line || line.performance !== undefined) return
+    const controller = new AbortController()
+    setDirecting(true)
+    api<Pick<Project, 'updatedAt' | 'play'>>(`/projects/${project.id}/play/perform`, 'POST', {
+      sceneId: savedTurn.sceneId, turnNumber: play.history.length, lineIndex: savedLineIndex,
+    }, controller.signal).then(next => {
+      if (!controller.signal.aborted) onProject({ ...project, ...next })
+    }).catch((cause: Error) => {
+      if (!controller.signal.aborted) setError('AI 自动演出：' + cause.message)
+    }).finally(() => { if (!controller.signal.aborted) setDirecting(false) })
+    return () => { controller.abort(); setDirecting(false) }
+  }, [autoPerform, connected, eligible, panel, busy, play, savedTurn, savedLineIndex, project, onProject])
+
+  function toggleAutoPerform() {
+    if (!connected && !autoPerform) { onOpenSettings(); return }
+    const next = !autoPerform
+    localStorage.setItem('luma-auto-performance:' + project.id, next ? 'on' : 'off')
+    setAutoPerform(next)
+    setPanel(null)
+  }
+
   const canFullscreen = typeof document !== 'undefined' && document.fullscreenEnabled
 
   const open = useCallback((next: Panel) => {
@@ -83,6 +114,7 @@ export default function Player({ project, onProject, model, onOpenSettings, exit
     setError('')
     try {
       const next = await api<Project>(`/projects/${project.id}/play/${action}`, 'POST', body)
+      if (action === 'start') setRestartCount(count => count + 1)
       if (action === 'start' || action === 'advance') {
         localStorage.removeItem(positionKey)
         setPosition(null)
@@ -160,7 +192,8 @@ export default function Player({ project, onProject, model, onOpenSettings, exit
 
   return <main className="vn-stage" data-phase={time.phase} data-chat-open={panel === 'chat'} aria-label="剧情舞台">
     <StageArt scene={scene} phase={time.phase} dialogue={lines} lineIndex={lineIndex}
-      characters={project.characters} previewCast={preview?.cast ?? (preview?.portrait ? [preview.portrait] : undefined)}/>
+      characters={project.characters} performanceLines={performanceLines} cueKey={restartCount + ':' + turnKey + '/' + lineIndex}
+      previewCast={preview?.cast ?? (preview?.portrait ? [preview.portrait] : undefined)}/>
 
     <div className="vn-ui" inert={panel === 'chat'}>
       <header className="vn-hud">
@@ -184,6 +217,7 @@ export default function Player({ project, onProject, model, onOpenSettings, exit
         <div className="vn-textbox">
           <header className="vn-textbox-header">
             <div className="vn-speaker"><span aria-hidden="true" />{line?.speaker || '旁白'}</div>
+            {directing && <span className="vn-directing" role="status"><Sparkles size={13}/>AI 配演中</span>}
             <div className="vn-pager">
               <button type="button" title="上一句（←）" aria-label="上一句对白" disabled={lineIndex === 0 || !!busy} onClick={() => setLine(lineIndex - 1)}><ChevronLeft size={16} /></button>
               <span aria-label={`第 ${lineIndex + 1} 句，共 ${Math.max(1, lines.length)} 句`}>{padded(lineIndex + 1)} <i>/</i> {padded(Math.max(1, lines.length))}</span>
@@ -262,6 +296,9 @@ export default function Player({ project, onProject, model, onOpenSettings, exit
 
     {panel === 'menu' && <Dialog title="舞台菜单" close={() => setPanel(null)}>
       <div className="vn-menu">
+        <button aria-pressed={autoPerform} onClick={toggleAutoPerform}><Sparkles size={17}/>
+          {autoPerform ? 'AI 自动演出已开启' : connected ? '开启 AI 自动演出' : '连接模型以启用 AI 自动演出'}
+        </button>
         {canFullscreen && <button onClick={toggleFullscreen}>{fullscreen ? <Minimize2 size={17} /> : <Maximize2 size={17} />}{fullscreen ? '退出浏览器全屏' : '进入浏览器全屏'}</button>}
         {!!project.scenes.length && <button onClick={() => open('restart')}><RotateCcw size={17} />从指定场景开始</button>}
         <a href={exitHref}><ArrowLeft size={17} />返回工作台</a>
