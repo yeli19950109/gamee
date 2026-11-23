@@ -21,6 +21,8 @@ const characterFields = z.object({
   description: z.string(),
   personality: z.string(),
   firstMessage: z.string(),
+  scenario: z.string().describe('角色与玩家相遇的情境、当前处境'),
+  dialogueExample: z.string().describe('能体现角色语气的对话示例'),
   portraitPrompt: z.string(),
 })
 const loreFields = z.object({
@@ -77,13 +79,23 @@ async function generate<T>(settings: ServerSettings, schema: z.ZodType<T>, promp
   return output
 }
 
+async function revise<Fields extends Record<string, z.ZodType>>(settings: ServerSettings, fields: z.ZodObject<Fields>, prompt: string) {
+  // Strict output providers require every property. Null means the original field stays untouched.
+  const shape = Object.fromEntries(Object.entries(fields.shape).map(([key, field]) => [key, field.nullable()]))
+  const nullable = z.object(shape)
+  const patch = await generate(settings, settings.provider === 'compatible' ? nullable.partial() : nullable,
+    `${prompt}\n仅填写作者要求变更的字段，其余字段返回 null。作者要求清空文本时返回空字符串。`)
+  const changes = Object.entries(patch).filter(([, value]) => value !== null)
+  return fields.partial().parse(Object.fromEntries(changes))
+}
+
 function characterContext(character: Character) {
   const source = character.source?.data ?? character.source
   const original = source && typeof source === 'object' ? source as Record<string, unknown> : {}
   return {
     id: character.id, name: character.name, description: character.description,
     personality: character.personality, firstMessage: character.firstMessage, portraitPrompt: character.portraitPrompt,
-    scenario: original.scenario, dialogueExample: original.mes_example, alternateGreetings: original.alternate_greetings,
+    scenario: character.scenario, dialogueExample: character.dialogueExample, alternateGreetings: original.alternate_greetings,
   }
 }
 
@@ -93,13 +105,14 @@ function sceneContext(scene: Scene) {
 }
 
 function bookContext(entry: LoreEntry) {
-  return { title: entry.title, keys: entry.keys, content: entry.content }
+  return { title: entry.title, keys: entry.keys, content: entry.content, enabled: entry.enabled }
 }
 
 function authorContext(project: Project) {
   return {
     title: project.title,
     synopsis: project.synopsis,
+    worldview: project.worldview,
     characters: project.characters.map(characterContext),
     lore: project.lore.filter(entry => entry.enabled).map(bookContext),
     scenes: project.scenes.map(sceneContext),
@@ -128,6 +141,11 @@ export async function authorWithAI(project: Project, request: AIRequest, setting
   ].filter(Boolean).join('\n')
 
   switch (kind) {
+    case 'worldview': {
+      const { worldview } = await generate(settings, z.object({ worldview: requiredText }),
+        prompt('创作或修改作品的世界观，描述时代、社会、环境和运行规则。', project.worldview))
+      return { ...project, worldview }
+    }
     case 'plot': {
       const { synopsis } = await generate(settings, z.object({ synopsis: requiredText }),
         prompt('创作或改写作品的剧情大纲，包括主要矛盾和发展方向。', project.synopsis))
@@ -135,16 +153,18 @@ export async function authorWithAI(project: Project, request: AIRequest, setting
     }
     case 'character': {
       const current = target(project.characters, itemId)
-      const fields = await generate(settings, characterFields,
-        prompt('创作或修改一张角色卡。', current && characterContext(current)))
-      const character = { id: crypto.randomUUID(), portraitUrl: '', ...current, ...fields }
+      const task = prompt('创作或修改一张角色卡。', current && characterContext(current))
+      const character = current
+        ? { ...current, ...await revise(settings, characterFields, task) }
+        : { id: crypto.randomUUID(), portraitUrl: '', ...await generate(settings, characterFields, task) }
       return { ...project, characters: replace(project.characters, character) }
     }
     case 'lore': {
       const current = target(project.lore, itemId)
-      const fields = await generate(settings, loreFields,
-        prompt('创作或修改一个可用于后续故事创作的世界书条目。', current && bookContext(current)))
-      const entry = { id: crypto.randomUUID(), enabled: true, ...current, ...fields }
+      const task = prompt('创作或修改一个可用于后续故事创作的世界书条目。', current && bookContext(current))
+      const entry = current
+        ? { ...current, ...await revise(settings, loreFields.extend({ content: z.string(), enabled: z.boolean() }), task) }
+        : { id: crypto.randomUUID(), enabled: true, ...await generate(settings, loreFields, task) }
       return { ...project, lore: replace(project.lore, entry) }
     }
     case 'scene': {
@@ -206,6 +226,7 @@ function playContext(project: Project, input: string) {
   return {
     title: project.title,
     synopsis: project.synopsis,
+    worldview: project.worldview,
     characters: project.characters.map(characterContext),
     lore: lore.map(bookContext),
     locations: project.scenes.map(({ id, title, location, summary }) => ({ id, title, location, summary })),

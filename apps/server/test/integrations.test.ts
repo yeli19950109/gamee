@@ -8,7 +8,7 @@ import { importFile } from '../src/imports'
 import type { ServerSettings } from '../src/settings'
 
 const empty: Project = {
-  id: 'test', title: '候鸟', synopsis: '一座将要落雪的城市', updatedAt: '',
+  id: 'test', title: '候鸟', synopsis: '一座将要落雪的城市', worldview: '每座车站只为候鸟停靠', updatedAt: '',
   characters: [], lore: [], scenes: [], play: null,
 }
 const transport: { fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> } = globalThis
@@ -103,6 +103,7 @@ test('play generation uses history, matching lore, previous draws and a free-for
   const input = '把车票夹进日记'
   const mock = spyOn(transport, 'fetch').mockImplementation(async (_url, init) => {
     const body = String(init?.body)
+    expect(body).toContain(project.worldview)
     expect(body).toContain(bookEntry.content)
     expect(body).not.toContain('禁用的词条')
     expect(body).toContain('窗外下雪了')
@@ -170,3 +171,69 @@ for (const config of nativeProviders) {
     }
   })
 }
+
+test('AI edits a single character field, using the edited card values and preserving its import metadata', async () => {
+  const project = await importFile(empty, jsonFile(card))
+  const character = { ...project.characters[0]!, scenario: '', dialogueExample: '请把灯留给晚归的人。' }
+  project.characters = [character]
+  const mock = spyOn(transport, 'fetch').mockImplementation(async (_url, init) => {
+    const prompt = String(init?.body)
+    expect(prompt).toContain(project.worldview)
+    expect(prompt).toContain(character.dialogueExample)
+    expect(prompt).not.toContain(card.mes_example)
+    expect(prompt).not.toContain(card.scenario)
+    return chat({ name: null, personality: '沉着' })
+  })
+  const request = { kind: 'character', itemId: character.id, instruction: '把性格改为沉着' } as const
+  try {
+    const updated = await authorWithAI(project, request, settings)
+    expect(updated.characters).toEqual([{ ...character, personality: '沉着' }])
+    mock.mockImplementationOnce(async () => chat({ dialogueExample: '' }))
+    const cleared = await authorWithAI(updated, { ...request, instruction: '清空对话示例' }, settings)
+    expect(cleared.characters[0]).toEqual({ ...updated.characters[0], dialogueExample: '' })
+    mock.mockImplementationOnce(async () => chat({ name: ' ' }))
+    await expect(authorWithAI(project, request, settings)).rejects.toThrow('格式')
+    expect(project.characters[0]?.name).toBe(card.name)
+  } finally {
+    mock.mockRestore()
+  }
+})
+
+test('strict native providers receive nullable lore edit fields, leaving all unselected fields intact', async () => {
+  const project = await importFile(empty, jsonFile({ entries: [bookEntry] }))
+  const entry = project.lore[0]!
+  const mock = spyOn(transport, 'fetch').mockImplementation(async (_url, init) => {
+    const schema = JSON.parse(String(init?.body)).text.format.schema
+    expect(schema.required.sort()).toEqual(['content', 'enabled', 'keys', 'title'])
+    const text = JSON.stringify({ content: null, title: null, enabled: null, keys: ['南站'] })
+    return Response.json({ created_at: 1, output: [{ type: 'message', role: 'assistant', id: 'edit',
+      content: [{ type: 'output_text', annotations: [], text }] }], usage: { input_tokens: 1, output_tokens: 1 } })
+  })
+  try {
+    const updated = await authorWithAI(project, { kind: 'lore', itemId: entry.id, instruction: '把关键词改成南站' },
+      { ...settings, provider: 'openai', apiKey: 'mock-key' })
+    expect(updated.lore).toEqual([{ ...entry, keys: ['南站'] }])
+  } finally {
+    mock.mockRestore()
+  }
+})
+
+test('worldview authoring updates the setting independently of the plot and supplies it when creating a card', async () => {
+  const character = { name: '北风', description: '', personality: '', firstMessage: '', portraitPrompt: '',
+    scenario: '候鸟离开前夕', dialogueExample: '这些时刻表是写给鸟的吗？' }
+  const mock = spyOn(transport, 'fetch').mockImplementationOnce(async (_url, init) => {
+    expect(String(init?.body)).toContain(empty.worldview)
+    return chat({ worldview: '潮汐决定列车的方向' })
+  }).mockImplementationOnce(async (_url, init) => {
+    expect(String(init?.body)).toContain('潮汐决定列车的方向')
+    return chat(character)
+  })
+  try {
+    const revised = await authorWithAI(empty, { kind: 'worldview', instruction: '改用潮汐设定' }, settings)
+    expect(revised).toEqual({ ...empty, worldview: '潮汐决定列车的方向' })
+    const created = await authorWithAI(revised, { kind: 'character', instruction: '创作一名乘客' }, settings)
+    expect(created.characters[0]).toMatchObject(character)
+  } finally {
+    mock.mockRestore()
+  }
+})
