@@ -1,5 +1,7 @@
+import { useState } from 'react'
 import { Trash2 } from 'lucide-react'
 import { getSceneCast, resolvePerformance, type Character, type Dialogue, type PerformanceCue, type Scene } from '@galgame/shared'
+import StagePlacementEditor, { hasStagePlacement } from './StagePlacementEditor'
 
 type Props = {
   scene: Scene
@@ -38,7 +40,7 @@ function CueFields({ actor, dialogue, lineIndex, cue, set }: {
       <select aria-label={actor.name + '的演出造型'} value={overrideValue(cue.lookId)} onChange={event => {
         const nextId = selectedId(event.target.value)
         const sameLook = (nextId ?? before.lookId) === lookId
-        set(sameLook ? { ...cue, lookId: nextId } : { characterId: actor.id, lookId: nextId })
+        set(sameLook ? { ...cue, lookId: nextId } : { ...cue, lookId: nextId, expressionId: undefined, motion: undefined })
       }}>
         <option value="">沿用 · {inheritedLook}</option><option value={overrideValue('')}>恢复默认造型</option>
         {missingLook && <option disabled value={overrideValue(cue.lookId)}>原造型已移除</option>}
@@ -64,6 +66,17 @@ function CueFields({ actor, dialogue, lineIndex, cue, set }: {
   </div>
 }
 
+function CuePlacement({ scene, characters, actor, lineIndex, cue, set }: Omit<Props, 'onChange'> & {
+  actor: Character; cue: PerformanceCue; set: (next: PerformanceCue) => void
+}) {
+  const [open, setOpen] = useState(false)
+  return <details className="cue-placement" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary aria-label={`第 ${lineIndex + 1} 句${actor.name}的出入场与走位`}>出入场与走位{hasStagePlacement(cue) && ' · 已设置'}</summary>
+    {open && <StagePlacementEditor scene={scene} actor={actor} characters={characters} lineIndex={lineIndex} value={cue}
+      onPatch={patch => set({ ...cue, ...patch })} />}
+  </details>
+}
+
 export default function PerformanceEditor({ scene, characters, lineIndex, onChange }: Props) {
   const cast = getSceneCast(scene, characters)
   const cues = scene.dialogue[lineIndex].performance ?? []
@@ -87,14 +100,17 @@ export default function PerformanceEditor({ scene, characters, lineIndex, onChan
             </label>
             <button type="button" className="edit-icon danger" title={'移除' + name + '的演出'} aria-label={'移除' + name + '的演出'} onClick={() => onChange(cues.filter((_, i) => i !== index))}><Trash2 size={14} /></button>
           </div>
-          {actor && <CueFields actor={actor} dialogue={scene.dialogue} cue={cue} lineIndex={lineIndex} set={next => replace(index, next)} />}
+          {actor && <>
+            <CueFields actor={actor} dialogue={scene.dialogue} cue={cue} lineIndex={lineIndex} set={next => replace(index, next)} />
+            <CuePlacement key={actor.id} scene={scene} characters={characters} actor={actor} cue={cue} lineIndex={lineIndex} set={next => replace(index, next)} />
+          </>}
         </div>
       })}
       {available.length ? <label className="edit-field"><span>添加演出角色</span>
         <select value="" aria-label={`第 ${lineIndex + 1} 句添加演出角色`} onChange={event => {
           if (event.target.value) onChange([...cues, { characterId: event.target.value }])
         }}>
-          <option value="">选择在场角色…</option>{available.map(actor => <option key={actor.id} value={actor.id}>{actor.name}</option>)}
+          <option value="">选择名单中的角色…</option>{available.map(actor => <option key={actor.id} value={actor.id}>{actor.name}</option>)}
         </select>
       </label> : !cast.length && <span className="edit-hint">先在本场景的出场名单中添加角色。</span>}
     </div>

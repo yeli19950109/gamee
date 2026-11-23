@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, BookOpen, Clapperboard, FileText, Image as ImageIcon, Plus, Save, Sparkles, Trash2, Upload, UsersRound, X } from 'lucide-react'
-import { DEFAULT_TIME_SETTINGS, getGameTime, getSceneCastIds, type AIKind, type Character, type Dialogue, type GamePhase, type ItemKind, type Live2DCatalog, type LoreEntry, type Project, type Scene } from '@galgame/shared'
+import { DEFAULT_TIME_SETTINGS, getGameTime, getSceneCastIds, type AIKind, type Character, type Dialogue, type GamePhase, type ItemKind, type Live2DCatalog, type LoreEntry, type Project, type Scene, type StagePlacement } from '@galgame/shared'
 import { api } from './api'
 import './studio.css'
 
 import { Field, ImageField, type UploadArt } from './StudioFields'
 import CharacterLooks, { type ModelActions } from './CharacterLooks'
 import PerformanceEditor from './PerformanceEditor'
+import StagePlacementEditor, { hasStagePlacement } from './StagePlacementEditor'
 import { readLive2DCatalog } from './live2d-catalog'
 
 export type StudioTab = 'project' | ItemKind
@@ -193,24 +194,42 @@ function SceneArt({ item, set, extra }: { item: Scene; set: (item: Scene) => voi
 }
 
 function CastFields({ item, set, characters }: { item: Scene; set: (item: Scene) => void; characters: Character[] }) {
+  const [editingId, setEditingId] = useState('')
   const cast = getSceneCastIds(item)
   const available = characters.filter(character => !cast.includes(character.id))
-  const updateCast = (castIds: string[]) => set({ ...item, castIds, portraitCharacterId: castIds[0] })
+  const updateCast = (castIds: string[]) => {
+    set({ ...item, castIds, portraitCharacterId: castIds[0], initialStaging: item.initialStaging?.filter(entry => castIds.includes(entry.characterId)) })
+    if (!castIds.includes(editingId)) setEditingId('')
+  }
+  function updateInitial(characterId: string, patch: StagePlacement) {
+    const rows = item.initialStaging ?? []
+    const current = rows.find(entry => entry.characterId === characterId)
+    const next = { ...current, ...patch, characterId }
+    let initialStaging = rows.filter(entry => entry.characterId !== characterId)
+    if (hasStagePlacement(next)) initialStaging = current ? rows.map(entry => entry === current ? next : entry) : [...rows, next]
+    set({ ...item, initialStaging })
+  }
   return <Subsection title="出场角色">
     {cast.length > 0 && <ol className="edit-cast">
       {cast.map((id, index) => {
         const character = characters.find(person => person.id === id)
         const name = character?.name ?? '已移除的角色'
         const image = character && characterThumbnail(character)
+        const initial = item.initialStaging?.find(entry => entry.characterId === id)
         return <li key={id}><div className="edit-cast-row">
           {image ? <img className="lib-thumb" src={image} alt="" /> : <span className="lib-thumb"><UsersRound size={15} /></span>}
           <span className="edit-cast-name">{name}</span>
+          {initial?.visible === false && <small className="cast-waiting">候场</small>}
+          {character && <button type="button" className="edit-btn cast-placement-toggle" aria-label={name + '的开场站位'}
+            aria-expanded={editingId === id} onClick={() => setEditingId(editingId === id ? '' : id)}>开场站位</button>}
           <div className="line-actions">
             <button type="button" className="edit-icon" title={'上移' + name} aria-label={'上移' + name} disabled={index === 0} onClick={() => updateCast(reordered(cast, index, -1))}><ArrowUp size={13} /></button>
             <button type="button" className="edit-icon" title={'下移' + name} aria-label={'下移' + name} disabled={index === cast.length - 1} onClick={() => updateCast(reordered(cast, index, 1))}><ArrowDown size={13} /></button>
             <button type="button" className="edit-icon" title={'移出' + name} aria-label={'移出' + name} onClick={() => updateCast(cast.filter(member => member !== id))}><X size={14} /></button>
           </div>
-        </div></li>
+        </div>
+          {character && editingId === id && <StagePlacementEditor scene={item} characters={characters} actor={character} value={initial ?? {}} onPatch={patch => updateInitial(id, patch)} />}
+        </li>
       })}
     </ol>}
     <div className="edit-two">
