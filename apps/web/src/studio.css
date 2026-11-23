@@ -120,3 +120,15 @@ dialog.model-settings { padding: 0; color-scheme: dark; margin: auto; }
 dialog.model-settings::backdrop { background: #0c0b14bd; backdrop-filter: blur(4px); }
 .model-body { margin: 0; border: 0; min-width: 0; }
 .model-body p { margin: 0; }
+.agent-running { display: inline-flex; align-items: center; gap: 6px; color: var(--edit-accent); }
+.agent-report { margin-top: 20px; gap: 14px; }
+.agent-goal { margin: 0; padding-left: 12px; border-left: 2px solid var(--edit-accent); color: var(--edit-muted); }
+.agent-summary, .agent-goal { margin-block: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-steps { margin: 0; padding-left: 1.8em; color: var(--edit-muted); }
+.agent-steps li { padding: 8px 0 8px 4px; }
+.agent-steps li + li { border-top: 1px solid var(--edit-line); }
+.agent-step { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.agent-step strong, .agent-step code { display: block; overflow-wrap: anywhere; }
+.agent-step strong { color: var(--edit-text); font-weight: 500; }
+.agent-step code, .agent-step small { font-size: 12px; }
+.agent-step small { flex: none; }

@@ -178,3 +178,4 @@ button { transition: background-color .16s, border-color .16s, color .16s }
   .decision-panel, .scene-panel { padding-top: 14px; padding-bottom: 14px }
   .section-heading { margin-bottom: 12px }
 }
+.agent-status { border: 0; background: transparent; color: var(--purple); padding: 4px 0 }
