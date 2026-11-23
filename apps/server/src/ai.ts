@@ -4,13 +4,14 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { generateText, Output } from 'ai'
 import { z } from 'zod'
-import { DEFAULT_TIME_SETTINGS, getCurrentMinutes, getGameTime, getNextMinutes, type AIRequest, type Character, type Choice, type LoreEntry, type Project, type Scene, type Turn } from '@galgame/shared'
+import { DEFAULT_TIME_SETTINGS, getPerformanceLines, getSceneCastIds, getCurrentMinutes, getGameTime, getNextMinutes, type AIRequest, type Character, type Choice, type Dialogue, type LoreEntry, type Project, type Scene, type Turn } from '@galgame/shared'
 import { characterContext, sceneContext } from './asset-context'
+import { normalizePerformance, performanceSchema, validatePerformance, validateSceneEdits } from './performance'
 import { renderPortrait, renderSceneImage } from './items'
 import { HttpError } from './errors'
 import type { ServerSettings } from './settings'
 
-const system = '你是 GalGame 编剧和美术设定师。请用作者使用的语言创作，默认使用简体中文。延续当前角色的语言习惯、人物关系、世界观和已发生的事件。台词适合逐句显示在视觉小说的对话框。'
+const system = '你是 GalGame 编剧和美术设定师。请用作者使用的语言创作，默认使用简体中文。延续当前角色的语言习惯、人物关系、世界观和已发生的事件。台词适合逐句显示在视觉小说的对话框。可用 performance 为任意在场角色编排造型、表情和单次动作，只使用角色 looks 目录中已登记的 ID 和动作。缺省继承，换造型重置表情。'
 // Keep content constraints local so strict model APIs can share the same wire schema.
 const requiredText = z.string().refine(value => value.trim().length > 0, '需要非空文本')
 function nullableField<T extends z.ZodType>(field: T, settings: ServerSettings) {
@@ -21,11 +22,16 @@ function dialogueFields(settings: ServerSettings) {
     speaker: z.string().describe('发言角色名，环境或心理描写用“旁白”'),
     text: requiredText,
     characterId: nullableField(z.string(), settings).describe('绑定已有角色 ID；旁白或未绑定时用 null'),
+    performance: performanceSchema(settings),
   })).refine(lines => lines.length > 0, '需要至少一句对白').describe('至少一句对白或旁白')
 }
-function resolveLines(project: Project, lines: { speaker: string; text: string; characterId?: string | null }[]) {
-  return lines.map(({ speaker, text, characterId }) => characterId && project.characters.some(person => person.id === characterId)
-    ? { speaker, text, characterId } : { speaker, text })
+function resolveLines(project: Project, lines: z.infer<ReturnType<typeof dialogueFields>>): Dialogue[] {
+  return lines.map(({ speaker, text, characterId, performance }) => {
+    const line: Dialogue = { speaker, text }
+    if (characterId && project.characters.some(person => person.id === characterId)) line.characterId = characterId
+    if (performance) line.performance = normalizePerformance(performance)
+    return line
+  })
 }
 const characterFields = z.object({
   name: requiredText,
@@ -75,13 +81,13 @@ export function languageModel(settings: ServerSettings) {
   }
 }
 
-async function generate<T>(settings: ServerSettings, schema: z.ZodType<T>, prompt: string): Promise<T> {
+export async function generate<T>(settings: ServerSettings, schema: z.ZodType<T>, prompt: string, signal?: AbortSignal): Promise<T> {
   const model = languageModel(settings)
   if (settings.provider === 'compatible') {
     // Local chat-completions servers do not all implement response_format/json_schema.
     const jsonSchema = JSON.stringify(z.toJSONSchema(schema))
     const { text } = await generateText({
-      model,
+      model, abortSignal: signal,
       system,
       prompt: `${prompt}\n请仅返回符合此 JSON Schema 的 JSON 对象：\n${jsonSchema}`,
     })
@@ -91,7 +97,7 @@ async function generate<T>(settings: ServerSettings, schema: z.ZodType<T>, promp
       throw new HttpError(502, '模型返回的 JSON 与所需格式不符，请重试或更换模型')
     }
   }
-  const { output } = await generateText({ model, system, prompt, output: Output.object({ schema }) })
+  const { output } = await generateText({ model, system, prompt, abortSignal: signal, output: Output.object({ schema }) })
   return output
 }
 
@@ -187,7 +193,10 @@ export async function authorWithAI(project: Project, request: AIRequest, setting
       } else if (!scene.castIds && fields.portraitCharacterId != null) {
         scene.portraitCharacterId = project.characters.find(person => person.id === fields.portraitCharacterId)?.id
       }
-      if (fields.dialogue) scene.dialogue = resolveLines(project, fields.dialogue)
+      if (fields.dialogue) {
+        scene.dialogue = resolveLines(project, fields.dialogue)
+        validateSceneEdits(project, scene, current)
+      }
       if (fields.choices) scene.choices = fields.choices.map(choice => ({
         text: choice.text, targetSceneId: project.scenes.find(s => s.id === choice.targetSceneId)?.id,
       }))
@@ -198,7 +207,9 @@ export async function authorWithAI(project: Project, request: AIRequest, setting
       if (!scene) throw new HttpError(400, '请选择要编写对话的场景')
       const lines = await generate(settings, z.object({ dialogue: dialogueFields(settings) }),
         prompt('根据设定创作或改写这个场景的整段对白。', sceneContext(scene)))
-      return { ...project, scenes: replace(project.scenes, { ...scene, dialogue: resolveLines(project, lines.dialogue) }) }
+      const updated = { ...scene, dialogue: resolveLines(project, lines.dialogue) }
+      validateSceneEdits(project, updated, scene)
+      return { ...project, scenes: replace(project.scenes, updated) }
     }
     case 'portrait': {
       const character = target(project.characters, itemId)
@@ -242,7 +253,7 @@ function playContext(project: Project, input: string) {
     worldview: project.worldview,
     characters: project.characters.map(characterContext),
     lore: lore.map(bookContext),
-    locations: project.scenes.map(({ id, title, location, summary }) => ({ id, title, location, summary })),
+    locations: project.scenes.map(scene => ({ id: scene.id, title: scene.title, location: scene.location, summary: scene.summary, castIds: getSceneCastIds(scene) })),
     currentScene: current && sceneContext(current),
     currentTime: getGameTime(getCurrentMinutes(project)),
     minutesPerTurn: (project.timeSettings ?? DEFAULT_TIME_SETTINGS).minutesPerTurn,
@@ -268,8 +279,13 @@ export async function generateNext(project: Project, input: string, settings: Se
   const next = await generate(settings, schema,
     `依据 currentTime 与 arrivalTime 推进剧情，使场景光线与时段相符。让玩家的行动产生可见的后果，续写一段新剧情（2 至 5 句对白或旁白），并提供三个接下来的行动方向。\n${JSON.stringify(context)}`)
   const sceneId = project.scenes.find(scene => scene.id === next.sceneId)?.id ?? project.play!.sceneId
+  const dialogue = resolveLines(project, next.dialogue)
+  const scene = project.scenes.find(entry => entry.id === sceneId)!
+  const prior = project.play!.history.at(-1)
+  const preceding = prior?.sceneId === sceneId ? getPerformanceLines(project.play, prior, prior.dialogue.length - 1).lines : []
+  validatePerformance(project, scene, dialogue, preceding)
   return {
-    turn: { sceneId, title: next.title, location: next.location, dialogue: resolveLines(project, next.dialogue), input, timeMinutes },
+    turn: { sceneId, title: next.title, location: next.location, dialogue, input, timeMinutes },
     choices: next.choices.map(text => ({ text })),
   }
 }

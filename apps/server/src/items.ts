@@ -1,5 +1,6 @@
-import type { Character, GamePhase, ItemKind, LoreEntry, Project, Scene } from '@galgame/shared'
+import type { Character, Dialogue, GamePhase, ItemKind, LoreEntry, Project, Scene } from '@galgame/shared'
 import { HttpError } from './errors'
+import { validateSceneEdits } from './performance'
 import { generateImage } from './images'
 import type { ServerSettings } from './settings'
 
@@ -13,11 +14,29 @@ function upsert<T extends Item>(items: T[], item: T) {
 
 export function putItem(project: Project, kind: ItemKind, id: string, item: Item) {
   if (item.id !== id) throw new HttpError(400, '素材编号与请求不一致')
-  if (kind === 'characters' && 'name' in item) upsert(project.characters, item)
+  if (kind === 'characters' && 'name' in item) {
+    const looks = item.looks ?? []
+    if (new Set(looks.map(look => look.id)).size !== looks.length) throw new HttpError(422, '同一角色的造型 ID 不能重复')
+    for (const look of [item, ...looks]) {
+      const expressions = look.imageExpressions ?? []
+      if (new Set(expressions.map(expression => expression.id)).size !== expressions.length) throw new HttpError(422, '同一造型的表情 ID 不能重复')
+    }
+    upsert(project.characters, item)
+  }
   else if (kind === 'lore' && 'keys' in item) upsert(project.lore, item)
-  else if (kind === 'scenes' && 'dialogue' in item) upsert(project.scenes, item)
+  else if (kind === 'scenes' && 'dialogue' in item) {
+    validateSceneEdits(project, item, project.scenes.find(scene => scene.id === id))
+    upsert(project.scenes, item)
+  }
   else throw new HttpError(400, '素材类别与内容不一致')
   return project
+}
+
+function unlinkCharacter(dialogue: Dialogue[], id: string) {
+  for (const line of dialogue) {
+    if (line.characterId === id) delete line.characterId
+    if (line.performance) line.performance = line.performance.filter(cue => cue.characterId !== id)
+  }
 }
 
 export function deleteItem(project: Project, kind: ItemKind, id: string) {
@@ -29,10 +48,10 @@ export function deleteItem(project: Project, kind: ItemKind, id: string) {
     for (const scene of project.scenes) {
       if (scene.portraitCharacterId === id) delete scene.portraitCharacterId
       if (scene.castIds) scene.castIds = scene.castIds.filter(member => member !== id)
-      for (const line of scene.dialogue) if (line.characterId === id) delete line.characterId
+      unlinkCharacter(scene.dialogue, id)
     }
     for (const turn of project.play?.history ?? []) {
-      for (const line of turn.dialogue) if (line.characterId === id) delete line.characterId
+      unlinkCharacter(turn.dialogue, id)
     }
   }
   if (kind === 'scenes') {

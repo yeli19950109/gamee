@@ -28,4 +28,20 @@ export function upgradeDemoStage(project: Project, demo: Project) {
     scene.castMode = template.castMode
     scene.dialogue = template.dialogue.map(line => ({ ...line }))
   }
+  // Only seed performance for the stock card that predates the cast's look library.
+  const original = demo.characters.find(actor => actor.id === 'mio')
+  if (mio && original?.looks && mio.portraitUrl === original.portraitUrl && mio.looks === undefined && mio.imageExpressions === undefined) {
+    mio.looks = structuredClone(original.looks)
+    mio.imageExpressions = structuredClone(original.imageExpressions)
+    for (const scene of project.scenes) {
+      const template = demo.scenes.find(s => s.id === scene.id)
+      if (scene.visualMode !== 'layered' || !scene.castIds?.includes(mio.id) || !template) continue
+      for (const [i, line] of scene.dialogue.entries()) {
+        const stock = template.dialogue[i]
+        if (!line.performance && stock?.performance && stock.speaker === line.speaker && stock.text === line.text) {
+          line.performance = structuredClone(stock.performance)
+        }
+      }
+    }
+  }
 }

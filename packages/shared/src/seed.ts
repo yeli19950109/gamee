@@ -17,6 +17,11 @@ export function createDemoProject(): Project {
     dialogueExample: '「你记得那天的车次？」澪把信翻过来：「车次我都记得。你问的是哪一天？」',
     portraitPrompt: '银紫色长发，浅紫眼睛，深蓝水手领外套，酒红色丝带。手中握着一封泛黄的信，夕照勾亮发梢。',
     portraitType: 'image', portraitUrl: '/art/mio-standing.webp',
+    imageExpressions: [{ id: 'smile', name: '释然的微笑', url: '/art/mio-smile.webp' }],
+    looks: [{
+      id: 'raincoat', name: '雨后外套', portraitType: 'image', portraitUrl: '/art/mio-raincoat.webp',
+      imageExpressions: [{ id: 'smile', name: '释然的微笑', url: '/art/mio-raincoat-smile.webp' }],
+    }],
   }
   const keeper: Character = {
     id: 'kirishima-stationmaster', name: '桐生站长', description: '雾岛支线的末任站长，仍每天在交接簿上记下潮汐。',
@@ -40,7 +45,7 @@ export function createDemoProject(): Project {
       summary: '你们借值班室的灯拆开信。邮戳上盖着明天的日期，纸页里夹着一张返程车票。',
       visualMode: 'layered', castMode: 'together', castIds: [keeper.id, mio.id],
       backgroundUrl: '/art/archive.webp', backgroundPrompt: '木制值班室，暮蓝海面映在敞开的窗框，桌上一盏暖黄台灯和一摞旧信。',
-      dialogue: [{ speaker: '旁白', text: '灯光透过薄薄的信纸。你认出那行歪斜的字，是小时候的自己写的。' }, { speaker: keeper.name, characterId: keeper.id, text: '那天是我盖的邮戳。澪说，写信的人总有一天会回来取。' }, { speaker: mio.name, characterId: mio.id, text: '你说过，如果有一天忘了这里，就请我替你保管回来的车票。' }],
+      dialogue: [{ speaker: '旁白', text: '灯光透过薄薄的信纸。你认出那行歪斜的字，是小时候的自己写的。' }, { speaker: keeper.name, characterId: keeper.id, performance: [{ characterId: mio.id, expressionId: 'smile' }], text: '那天是我盖的邮戳。澪说，写信的人总有一天会回来取。' }, { speaker: mio.name, characterId: mio.id, text: '你说过，如果有一天忘了这里，就请我替你保管回来的车票。' }],
       choices: [{ text: '带着车票去海边', targetSceneId: 'coast' }, { text: '询问当年的约定', targetSceneId: 'promise' }],
     },
     {
@@ -55,7 +60,7 @@ export function createDemoProject(): Project {
       summary: '海堤尽头的灯塔亮了起来。潮声送走最后一片晚霞，你知道该从哪里开始写回信了。',
       visualMode: 'layered', castMode: 'speaking', castIds: [keeper.id, mio.id],
       backgroundUrl: '/art/coast.webp', backgroundPrompt: '沿着紫阳花盛开的海堤望向白色灯塔，深蓝海面反射暮色中的杏色霞光。',
-      dialogue: [{ speaker: '旁白', text: '灯塔在最后一缕霞光里亮起来。车票背面空着，刚好够写下一句想说的话。' }, { speaker: keeper.name, characterId: keeper.id, text: '寄回车站就好。下一封信，我也替你们收着。' }, { speaker: mio.name, characterId: mio.id, text: '这一次，换我们寄出一封信吧。' }],
+      dialogue: [{ speaker: '旁白', performance: [{ characterId: mio.id, lookId: 'raincoat' }], text: '灯塔在最后一缕霞光里亮起来。车票背面空着，刚好够写下一句想说的话。' }, { speaker: keeper.name, characterId: keeper.id, text: '寄回车站就好。下一封信，我也替你们收着。' }, { speaker: mio.name, characterId: mio.id, performance: [{ characterId: mio.id, expressionId: 'smile' }], text: '这一次，换我们寄出一封信吧。' }],
       choices: [{ text: '回值班室写信', targetSceneId: 'archive' }, { text: '和澪走回月台', targetSceneId: 'platform' }],
     },
   ]

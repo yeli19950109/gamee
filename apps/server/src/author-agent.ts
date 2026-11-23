@@ -7,8 +7,9 @@ import { HttpError } from './errors'
 import { putItem, renderArt } from './items'
 import { characterContext, sceneContext } from './asset-context'
 import { setGameTime } from './play'
+import { cueFields, normalizePerformance, performanceSchema, validateSceneEdits } from './performance'
 import type { ServerSettings } from './settings'
-import { editCurrentTurn, stageContext, stagePreview } from './stage-context'
+import { editCurrentTurn, editStagePerformance, stageContext, stagePreview } from './stage-context'
 
 const maxSteps = 12
 const text = z.string()
@@ -74,12 +75,11 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
     return settings.provider === 'compatible' ? field.nullish() : field.nullable()
   }
   const id = editable(nonempty).describe('新建时为 null，修改时填写素材 ID')
-  const lines = editable(z.array(z.object({ speaker: text, text: nonempty, characterId: editable(nonempty) })))
+  const lines = editable(z.array(z.object({ speaker: text, text: nonempty, characterId: editable(nonempty), performance: performanceSchema(settings) })))
   function resolveLines(value: z.infer<typeof lines>) {
-    return value?.map(({ characterId, speaker, text }) => {
-      if (!characterId) return { speaker, text }
-      existing(draft.characters, characterId)
-      return { speaker, text, characterId }
+    return value?.map(({ characterId, speaker, text, performance }) => {
+      if (characterId) existing(draft.characters, characterId)
+      return { speaker, text, ...(characterId && { characterId }), ...(performance && { performance: normalizePerformance(performance) }) }
     })
   }
   const options = editable(z.array(z.object({ text: nonempty, targetSceneId: editable(nonempty).describe('指向已有场景的 ID，AI 自由续写用 null') })))
@@ -101,6 +101,7 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
   const agent = new ToolLoopAgent({
     model,
     instructions: [
+      '使用 performance 可为任何在场角色编排造型、表情及仅本句的一次动作。只能引用角色 looks 目录中的 ID/动作，未指定的造型和表情会继承。单独修改舞台当前句的一个角色演出用 setStagePerformance。',
       'visualMode=cg 使用整张事件图，layered 使用背景与独立立绘。castIds 按从左到右排列；castMode=together 为同时出场，speaking 只显示发言者。对白可用 characterId 绑定角色。',
       '你是视觉小说创作工作台的编剧助手。根据作者要求，亲自使用工具读取或编辑当前作品，并依据工具结果决定下一步。',
       stage
@@ -178,12 +179,13 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
           if (resolvedLines) scene.dialogue = resolvedLines
           const resolved = resolveChoices(choices)
           if (resolved) scene.choices = resolved
-          const receipt = save('scenes', '场景', before, scene)
+          let synced = false
           if (stage && scene.id === draft.play?.sceneId) {
-            const synced = editCurrentTurn(draft, { title: changes.title, location: changes.location, dialogue: resolvedLines, choices: resolved })
-            if (synced && !receipt.changed) return { ...receipt, changed: true, label: '同步当前舞台内容' }
+            validateSceneEdits(draft, scene, before)
+            synced = editCurrentTurn(draft, { title: changes.title, location: changes.location, dialogue: resolvedLines, choices: resolved }, scene)
           }
-          return receipt
+          const receipt = save('scenes', '场景', before, scene)
+          return synced && !receipt.changed ? { ...receipt, changed: true, label: '同步当前舞台内容' } : receipt
         }),
       }),
       renderImage: tool({
@@ -204,9 +206,9 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
       }),
       ...(stage && {
         writeCurrentLine: tool({
-          description: '只修改玩家眼前这一句对白的内容或说话人，保留本回合其他台词与原剧本。',
-          inputSchema: z.object({ speaker: editable(text), text: editable(nonempty), characterId: editable(text).describe('指定发言角色 ID；空字符串解除绑定') }),
-          execute: ({ speaker, text, characterId }) => execute('writeCurrentLine', () => {
+          description: '仅修改舞台当前句。可写入整句的完整 performance 列表；修改单个角色的演出请用 setStagePerformance。',
+          inputSchema: z.object({ speaker: editable(text), text: editable(nonempty), characterId: editable(text).describe('指定发言角色 ID；空字符串解除绑定'), performance: performanceSchema(settings) }),
+          execute: ({ speaker, text, characterId, performance }) => execute('writeCurrentLine', () => {
             const turn = draft.play!.history.at(-1)!
             const index = Math.min(stage.lineIndex, Math.max(0, turn.dialogue.length - 1))
             const dialogue = [...turn.dialogue]
@@ -216,9 +218,22 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
             const name = speaker ?? previous?.speaker ?? '旁白'
             const member = characterId ?? (name === previous?.speaker ? previous.characterId : undefined)
             if (member) existing(draft.characters, member)
-            dialogue[index] = member ? { text: content, speaker: name, characterId: member } : { text: content, speaker: name }
+            dialogue[index] = { ...previous, text: content, speaker: name }
+            if (member) dialogue[index].characterId = member
+            else delete dialogue[index].characterId
+            if (performance) dialogue[index].performance = normalizePerformance(performance)
             const changed = editCurrentTurn(draft, { dialogue })
             return { id: turn.sceneId, label: `调整当前回合第 ${index + 1} 句对白`, changed }
+          }),
+        }),
+        setStagePerformance: tool({
+          description: '仅修改舞台当前这一句中指定在场角色的造型、表情或动作。其余角色和对白保持。空字符串恢复默认；clearMotion 为 true 移除本句动作。',
+          inputSchema: z.object({ ...cueFields(settings), clearMotion: editable(z.boolean()) }),
+          execute: ({ clearMotion, ...fields }) => execute('setStagePerformance', () => {
+            const cue = normalizePerformance([fields])![0]!
+            const changed = editStagePerformance(draft, stage.lineIndex, cue, clearMotion === true)
+            const name = existing(draft.characters, fields.characterId)!.name
+            return { id: fields.characterId, label: `编排「${name}」当前演出`, changed }
           }),
         }),
         writeCurrentTurn: tool({

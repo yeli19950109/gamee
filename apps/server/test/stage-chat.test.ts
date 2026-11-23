@@ -221,3 +221,45 @@ test('the director can stage two actors, bind an aliased speaker and repaint onl
     cgUrl: 'https://art.test/base-cg.png', phaseCgs: { dusk: 'https://art.test/cg.png' }, phaseBackgrounds: { dusk: 'https://art.test/unchanged-layer.png' } })
   expect(saved.play!.history.at(-1)!.dialogue[1]).toMatchObject({ characterId: 'outsider', speaker: '戴帽子的旅人' })
 })
+
+test('directing a listener preserves other cues and uses the costume carried from the previous turn', async () => {
+  const motion = { group: 'Greet', index: 0 }
+  await store.edit(project.id, draft => {
+    const listener = draft.characters.find(person => person.id === 'director-actor')!
+    listener.looks = [{ id: 'cloak', name: '斗篷', portraitType: 'live2d', portraitUrl: 'data:image/png;base64,secret',
+      live2dModelUrl: '/assets/private-model.json', live2dCatalog: { expressions: ['shy'], motions: [motion] } }]
+    const other = { ...listener, id: 'other', name: '乘客', imageExpressions: [{ id: 'smile', name: '笑', url: '/smile-secret.png' }] }
+    draft.characters.push(other)
+    const active = draft.scenes.find(scene => scene.id === draft.play!.sceneId)!
+    active.castIds = [other.id, listener.id]
+    const prior = draft.play!.history[0]!, current = draft.play!.history.at(-1)!
+    prior.dialogue = [{ speaker: '旁白', text: '入场', performance: [{ characterId: listener.id, lookId: 'cloak' }] }]
+    current.dialogue[1] = { speaker: other.name, characterId: other.id, text: '请收下。',
+      performance: [{ characterId: other.id, expressionId: 'smile' }, { characterId: listener.id, motion }] }
+    return draft
+  })
+  model((round, messages) => {
+    const input = JSON.stringify(messages)
+    expect(input).not.toMatch(/base64,secret|private-model|smile-secret/)
+    expect(input).toContain('cloak')
+    if (round === 1) return action('setStagePerformance', { characterId: 'director-actor', expressionId: 'shy' })
+    if (round === 2) return action('writeCurrentLine', { text: '请收下这封信。' })
+    return finish('已让旁听的角色露出害羞的表情。')
+  })
+  const changes = await events(await chat('让旁边的旧友害羞，再微调说话人的台词'))
+  expect(changes.at(-1)?.type).toBe('done')
+  const preview = changes[0]
+  if (preview?.type !== 'step') throw new Error('缺少预览')
+  expect(preview.preview?.cast?.[1]?.looks?.[0]?.live2dModelUrl).toBe('/assets/private-model.json')
+  const saved = store.read(project.id).project.play!.history
+  expect(saved.at(-1)!.dialogue[1]).toEqual({ speaker: '乘客', characterId: 'other', text: '请收下这封信。',
+    performance: [{ characterId: 'other', expressionId: 'smile' }, { characterId: 'director-actor', expressionId: 'shy', motion }] })
+  expect(saved[0]!.dialogue[0]!.performance).toEqual([{ characterId: 'director-actor', lookId: 'cloak' }])
+})
+
+test('invented stage performance assets cannot be committed by a director summary', async () => {
+  model(round => round === 1 ? action('setStagePerformance', { characterId: 'director-actor', lookId: 'missing-look' }) : finish('已完成。'))
+  const changes = await events(await chat('换成不存在的造型'))
+  expect(changes.at(-1)).toMatchObject({ type: 'error' })
+  expect(store.read(project.id).revision).toBe(0)
+})

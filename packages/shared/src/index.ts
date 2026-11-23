@@ -1,4 +1,27 @@
-export interface Character {
+export interface PortraitExpression { id: string; name: string; url: string }
+export interface Live2DMotion { group: string; index: number }
+export interface Live2DCatalog { motions: Live2DMotion[]; expressions: string[] }
+export interface PortraitMedia {
+  portraitUrl: string
+  portraitType?: 'image' | 'gif' | 'live2d'
+  gifUrl?: string
+  live2dModelUrl?: string
+  imageExpressions?: PortraitExpression[]
+  live2dCatalog?: Live2DCatalog
+}
+export interface PortraitLook extends PortraitMedia {
+  id: string
+  name: string
+  portraitType: 'image' | 'gif' | 'live2d'
+}
+export interface PerformanceCue {
+  characterId: string
+  lookId?: string
+  expressionId?: string
+  motion?: Live2DMotion
+}
+
+export interface Character extends PortraitMedia {
   id: string
   name: string
   description: string
@@ -7,10 +30,7 @@ export interface Character {
   scenario?: string
   dialogueExample?: string
   portraitPrompt: string
-  portraitUrl: string
-  portraitType?: 'image' | 'gif' | 'live2d'
-  gifUrl?: string
-  live2dModelUrl?: string
+  looks?: PortraitLook[]
   source?: Record<string, unknown>
 }
 
@@ -24,6 +44,7 @@ export interface LoreEntry {
 }
 
 export interface Dialogue {
+  performance?: PerformanceCue[]
   characterId?: string
   speaker: string
   text: string
@@ -121,7 +142,7 @@ export interface AgentResult {
   summary: string
   steps: AgentStep[]
 }
-export type StagePortrait = Pick<Character, 'id' | 'name' | 'portraitUrl' | 'portraitType' | 'gifUrl' | 'live2dModelUrl'>
+export type StagePortrait = PortraitMedia & Pick<Character, 'id' | 'name' | 'looks'>
 
 export interface StagePreview {
   projectTitle: string
@@ -137,6 +158,10 @@ export type StageChatEvent =
   | { type: 'done'; result: AgentResult }
   | { type: 'error'; message: string }
 
+export { parseLive2DCatalog } from './live2d-catalog'
+export { resolvePerformance, hasExpression, hasMotion } from './performance'
 export { getSceneCastIds, getSceneCast, getSpeakingCharacterId } from './cast'
 export { DEFAULT_TIME_SETTINGS, getGameTime, getCurrentMinutes, getNextMinutes, restoreGameTime } from './time'
 export { createDemoProject, createEmptyProject } from './seed'
+
+export { getPerformanceLines, hasPerformanceOptions } from './performance-history'

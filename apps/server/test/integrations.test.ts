@@ -277,3 +277,29 @@ test('drawing a still fallback retains an old GIF used as the active animated po
     expect(updated.characters[0]).toMatchObject({ portraitType: 'gif', gifUrl: actor.portraitUrl, portraitUrl: 'https://art.test/still.webp' })
   } finally { mock.mockRestore() }
 })
+
+test('generated continuation validates performance against same-scene history and omits costume media from the prompt', async () => {
+  const imported = await importFile(empty, jsonFile(card))
+  const actor = imported.characters[0]!
+  actor.looks = [{ id: 'winter', name: '冬装', portraitType: 'gif', portraitUrl: '/winter-only.webp', gifUrl: '/winter-only.gif',
+    imageExpressions: [{ id: 'happy', name: '开心', url: 'data:image/gif;base64,aGlkZGVu' }] }]
+  const scene = { id: 'snow', title: '雪', location: '候车亭', summary: '', backgroundPrompt: '', backgroundUrl: '', choices: [], dialogue: [], castIds: [actor.id] }
+  const line = { speaker: '我', text: '到了。', performance: [{ characterId: actor.id, lookId: 'winter' }] }
+  const project = { ...imported, scenes: [scene, { ...scene, id: 'other' }], play: { sceneId: 'snow', choices: [],
+    history: [{ sceneId: 'snow', title: '雪', location: '候车亭', input: '', dialogue: [line] }] } }
+  let sceneId = 'snow'
+  const mock = spyOn(transport, 'fetch').mockImplementation(async (_url, init) => {
+    const prompt = String(init?.body)
+    expect(prompt).toContain('happy')
+    expect(prompt).not.toMatch(/aGlkZGVu|winter-only/)
+    return chat({ sceneId, title: '雪', location: '候车亭', dialogue: [
+      { speaker: '我', text: '看那边。', performance: [{ characterId: actor.id, expressionId: 'happy' }] },
+    ], choices: ['追上列车', '挥手', '继续等待'] })
+  })
+  try {
+    const next = await generateNext(project, '回头', settings)
+    expect(next.turn.dialogue[0]?.performance).toEqual([{ characterId: actor.id, expressionId: 'happy' }])
+    sceneId = 'other'
+    await expect(generateNext(project, '去下一站', settings)).rejects.toThrow('没有表情')
+  } finally { mock.mockRestore() }
+})

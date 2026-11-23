@@ -1,3 +1,4 @@
+import { parseLive2DCatalog } from '@galgame/shared'
 import type { Database } from 'bun:sqlite'
 import { posix } from 'node:path'
 import { HttpError } from './errors'
@@ -20,12 +21,14 @@ export async function importLive2D(db: Database, files: File[], paths: string[])
   const entries = [...assets.keys()].filter(path => path.toLowerCase().endsWith('.model3.json'))
   if (entries.length !== 1) throw new HttpError(400, '请选择包含一个 .model3.json 入口和配套资源的模型目录')
   const entry = entries[0]!
-  let refs
-  try { refs = JSON.parse(await assets.get(entry)!.text()).FileReferences }
+  let manifest
+  try { manifest = JSON.parse(await assets.get(entry)!.text()) }
   catch { throw new HttpError(400, '无法解析 .model3.json 文件') }
+  const refs = manifest?.FileReferences
   if (typeof refs?.Moc !== 'string' || !Array.isArray(refs.Textures) || !refs.Textures.length) {
     throw new HttpError(400, '模型入口缺少 Moc 或 Textures 引用')
   }
+  const catalog = parseLive2DCatalog(manifest)
   for (const ref of [refs.Moc, ...refs.Textures]) {
     if (typeof ref !== 'string') throw new HttpError(400, '模型资源路径格式不正确')
     if (!/^https?:\/\//i.test(ref) && !assets.has(posix.join(posix.dirname(entry), ref))) {
@@ -40,7 +43,7 @@ export async function importLive2D(db: Database, files: File[], paths: string[])
   db.transaction(() => {
     for (const row of rows) insert.run(bundle, row.path, row.bytes)
   })()
-  return { modelUrl: '/api/assets/live2d/' + bundle + '/' + entry.split('/').map(encodeURIComponent).join('/') }
+  return { modelUrl: '/api/assets/live2d/' + bundle + '/' + entry.split('/').map(encodeURIComponent).join('/'), catalog }
 }
 
 export function readLive2DAsset(db: Database, bundle: string, url: string) {

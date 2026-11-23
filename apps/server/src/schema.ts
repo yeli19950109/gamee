@@ -4,12 +4,22 @@ const string = t.String()
 const source = t.Optional(t.Record(t.String(), t.Unknown()))
 const value = t.String({ minLength: 1 })
 
+const portraitType = t.Union([t.Literal('image'), t.Literal('gif'), t.Literal('live2d')])
+const motion = t.Object({ group: string, index: t.Integer({ minimum: 0 }) })
+const media = {
+  portraitUrl: string, gifUrl: t.Optional(string), live2dModelUrl: t.Optional(string),
+  imageExpressions: t.Optional(t.Array(t.Object({ id: value, name: value, url: value }))),
+  live2dCatalog: t.Optional(t.Object({ motions: t.Array(motion), expressions: t.Array(value) })),
+}
 const character = t.Object({
-  portraitType: t.Optional(t.Union([t.Literal('image'), t.Literal('gif'), t.Literal('live2d')])),
-  gifUrl: t.Optional(string), live2dModelUrl: t.Optional(string),
+  ...media, portraitType: t.Optional(portraitType),
+  looks: t.Optional(t.Array(t.Object({ ...media, id: value, name: value, portraitType }))),
   id: value, name: value, description: string, personality: string, firstMessage: string,
-  scenario: t.Optional(string), dialogueExample: t.Optional(string), portraitPrompt: string, portraitUrl: string, source,
+  scenario: t.Optional(string), dialogueExample: t.Optional(string), portraitPrompt: string, source,
 })
+const performance = t.Optional(t.Array(t.Object({
+  characterId: value, lookId: t.Optional(string), expressionId: t.Optional(string), motion: t.Optional(motion),
+})))
 const lore = t.Object({ id: value, title: value, keys: t.Array(string), content: string, enabled: t.Boolean(), source })
 const phaseImages = t.Object({ dawn: t.Optional(string), day: t.Optional(string), dusk: t.Optional(string), night: t.Optional(string) })
 const scene = t.Object({
@@ -18,7 +28,7 @@ const scene = t.Object({
   phaseBackgrounds: t.Optional(phaseImages), phaseCgs: t.Optional(phaseImages), cgUrl: t.Optional(string),
   visualMode: t.Optional(t.Union([t.Literal('cg'), t.Literal('layered')])),
   castMode: t.Optional(t.Union([t.Literal('together'), t.Literal('speaking')])), castIds: t.Optional(t.Array(value)),
-  dialogue: t.Array(t.Object({ speaker: string, text: string, characterId: t.Optional(string) })),
+  dialogue: t.Array(t.Object({ speaker: string, text: string, characterId: t.Optional(string), performance })),
   choices: t.Array(t.Object({ text: value, targetSceneId: t.Optional(string) })),
 })
 

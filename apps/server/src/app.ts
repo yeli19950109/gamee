@@ -1,6 +1,7 @@
 import { Elysia, t } from 'elysia'
 import { createEmptyProject, type AgentResult, type ProjectSummary } from '@galgame/shared'
 import { authorWithAI } from './ai'
+import { directUnscoredLine } from './auto-performance'
 import { runAuthorAgent } from './author-agent'
 import { HttpError } from './errors'
 import { importFile } from './imports'
@@ -74,6 +75,10 @@ export function createApp(store: StudioStore) {
       })
       return { ...result, project }
     }, { body: t.Object({ instruction: t.String() }) })
+    .post('/api/projects/:id/play/perform', ({ params, body, request, server }) => {
+      server?.timeout(request, 0)
+      return store.edit(params.id, project => directUnscoredLine(project, body, settings(), request.signal))
+    }, { body: t.Object({ sceneId: t.String(), turnNumber: t.Integer({ minimum: 1 }), lineIndex: t.Integer({ minimum: 0 }) }) })
     .post('/api/projects/:id/play/chat', ({ params, body, request, server }) => {
       const instruction = body.instruction.trim()
       if (!instruction) throw new HttpError(400, '请输入对话内容')
