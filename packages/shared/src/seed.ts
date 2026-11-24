@@ -35,7 +35,10 @@ export function createDemoProject(): Project {
       visualMode: 'cg', cgUrl: '/art/platform.webp', phaseCgs: { night: '/art/platform-night.webp' }, backgroundUrl: '', backgroundPrompt: '海边小站的黄昏，积水里映着晚霞，提灯初亮。银发少女握着信，回头望向来客。',
       dialogue: [{ speaker: mio.name, characterId: mio.id, text: mio.firstMessage }, { speaker: mio.name, characterId: mio.id, text: '这封信在这里等了整整一个夏天。我想，现在可以把它交给你了。' }],
       choices: [
-        { text: '接过她手中的信', targetSceneId: 'archive' },
+        { text: '接过她手中的信', targetSceneId: 'archive', effects: [
+          { variableId: 'hasLetter', operation: 'set', value: true },
+          { variableId: 'mioTrust', operation: 'add', value: 1 },
+        ] },
         { text: '问她在等什么人', targetSceneId: 'promise' },
         { text: '沿着铁轨望向海边', targetSceneId: 'coast' },
       ],
@@ -66,7 +69,14 @@ export function createDemoProject(): Project {
           ],
         },
       ],
-      choices: [{ text: '带着车票去海边', targetSceneId: 'coast' }, { text: '询问当年的约定', targetSceneId: 'promise' }],
+      choices: [
+        { text: '带着车票去海边', targetSceneId: 'coast' },
+        { text: '询问当年的约定', targetSceneId: 'promise' },
+        { text: '请站长辨认邮戳', targetSceneId: 'postmark-ending', conditions: [
+          { variableId: 'hasLetter', operator: 'eq', value: true },
+          { variableId: 'mioTrust', operator: 'gte', value: 1 },
+        ] },
+      ],
     },
     {
       id: 'promise', title: '未说出口的约定', location: '雾岛车站 · 月台',
@@ -83,12 +93,29 @@ export function createDemoProject(): Project {
       dialogue: [{ speaker: '旁白', performance: [{ characterId: mio.id, lookId: 'raincoat' }], text: '灯塔在最后一缕霞光里亮起来。车票背面空着，刚好够写下一句想说的话。' }, { speaker: keeper.name, characterId: keeper.id, text: '寄回车站就好。下一封信，我也替你们收着。' }, { speaker: mio.name, characterId: mio.id, performance: [{ characterId: mio.id, expressionId: 'smile' }], text: '这一次，换我们寄出一封信吧。' }],
       choices: [{ text: '回值班室写信', targetSceneId: 'archive' }, { text: '和澪走回月台', targetSceneId: 'platform' }],
     },
+    {
+      id: 'postmark-ending', title: '最后一枚邮戳', location: '雾岛车站 · 值班室',
+      summary: '站长认出那枚调快了一天的邮戳。澪把印章递给你，等你为回信选一个日期。',
+      visualMode: 'layered', castMode: 'together', castIds: [keeper.id, mio.id],
+      backgroundUrl: '/art/archive.webp', backgroundPrompt: '夜里的值班室，旧日戳与回信放在亮着灯的木桌上。',
+      dialogue: [
+        { speaker: keeper.name, characterId: keeper.id, text: '那天停运，日戳已经调到了第二天。你们寄的这封，是它盖过的最后一封信。' },
+        { speaker: mio.name, characterId: mio.id, text: '明天的那一格还空着。要不要把回信寄给明天的我们？',
+          performance: [{ characterId: mio.id, expressionId: 'smile' }] },
+        { speaker: '旁白', text: '你把日戳往前拨了一格。窗外的潮声里，两封信终于有了一来一回。' },
+      ],
+      choices: [], ending: { title: '寄往明天' },
+    },
   ]
   const first = scenes[0]
   return {
     ...createEmptyProject('雾岛来信'), id: 'kirishima-letters',
     synopsis: '夏末，一封署着你名字的旧信把你带回雾岛。停运的车站、守信的少女，还有一段被潮声掩埋的约定。',
     worldview: '雾岛是一座靠支线铁路与外界往来的海岛。自从末班车停开，旧值班室仍会收到邮戳日期晚一天的信。岛上的人把无法当面说出口的话留在信里。',
+    variables: [
+      { id: 'hasLetter', name: '已收信', type: 'boolean', initialValue: false },
+      { id: 'mioTrust', name: '澪的信任度', type: 'number', initialValue: 0 },
+    ],
     characters: [mio, keeper], scenes,
     lore: [
       { id: 'station', title: '雾岛车站', keys: ['车站', '月台', '列车'], content: '雾岛支线在去年夏末停运。月台上的钟仍停在末班车离开的十七点四十六分。', enabled: true },
@@ -96,7 +123,7 @@ export function createDemoProject(): Project {
     ],
     play: {
       sceneId: first.id, history: [{ sceneId: first.id, title: first.title, location: first.location, dialogue: first.dialogue, input: '', timeMinutes: DEFAULT_TIME_SETTINGS.startMinutes }],
-      choices: first.choices,
+      choices: first.choices, variables: { hasLetter: false, mioTrust: 0 },
     },
   }
 }

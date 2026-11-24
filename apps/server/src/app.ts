@@ -4,6 +4,7 @@ import { authorWithAI } from './ai'
 import { directUnscoredLine } from './auto-performance'
 import { runAuthorAgent } from './author-agent'
 import { HttpError } from './errors'
+import { setStoryVariables } from './story-rules'
 import { validateBoxSettings } from './dialogue-box'
 import { importFile } from './imports'
 import { exportProjectPackage, importProjectPackage } from './project-package'
@@ -13,7 +14,7 @@ import { deleteItem, putItem, renderArt } from './items'
 import { advance, redraw, setGameTime, startPlay } from './play'
 import { exportNamedSave, importNamedSave } from './save-transfer'
 import { checkpoint, checkCursor, readArchive, restorePlay, savePlay } from './play-archive'
-import { aiBody, itemBody, itemParams, settingsBody } from './schema'
+import { aiBody, itemBody, itemParams, settingsBody, storyVariableSchema } from './schema'
 import { publicSettings, readSettings, saveSettings } from './settings'
 import { serveWeb } from './static'
 import { createStageChats } from './stage-chat'
@@ -60,6 +61,7 @@ export function createApp(store: StudioStore) {
         if (!body.title.trim()) throw new HttpError(400, '请填写作品名')
         project.title = body.title.trim()
       }
+      if (body.variables !== undefined) setStoryVariables(project, body.variables)
       if (body.synopsis !== undefined) project.synopsis = body.synopsis
       if (body.worldview !== undefined) project.worldview = body.worldview
       if (body.timeSettings) project.timeSettings = body.timeSettings
@@ -67,6 +69,7 @@ export function createApp(store: StudioStore) {
       else if (body.dialogueBox !== undefined) project.dialogueBox = validateBoxSettings(project, body.dialogueBox)
       return project
     }), { body: t.Object({
+      variables: t.Optional(t.Array(storyVariableSchema)),
       title: t.Optional(t.String()), synopsis: t.Optional(t.String()), worldview: t.Optional(t.String()), dialogueBox: t.Optional(t.Unknown()),
       timeSettings: t.Optional(t.Object({
         startMinutes: t.Integer({ minimum: 0, maximum: 1439 }),
@@ -152,10 +155,10 @@ export function createApp(store: StudioStore) {
     }), { body: t.Optional(t.Object(cursorFields)) })
     .post('/api/projects/:id/play/advance', ({ params, body }) => store.edit(params.id, project => {
       checkCursor(project, body)
-      return advance(project, body.input, settings(), body.choiceIndex)
+      return advance(project, body.input, settings(), body.choiceIndex, body.turnNumber)
     }, { beforeSave(before, updated) {
       updated.play!.routeAnchorId = checkpoint(store, before, body.lineIndex ?? 0, 'decision')
-    } }), { body: t.Object({ input: t.String(), choiceIndex: t.Optional(t.Integer({ minimum: 0 })), ...cursorFields }) })
+    } }), { body: t.Object({ input: t.String(), choiceIndex: t.Optional(t.Integer({ minimum: 0 })), turnNumber: t.Optional(t.Integer({ minimum: 1 })), ...cursorFields }) })
     .post('/api/assets/live2d', ({ body }) => importLive2D(store.db, body.files, body.paths),
       { body: t.Object({ files: t.Files(), paths: t.Array(t.String()) }) })
     .get('/api/assets/live2d/:bundle/*', ({ params, request }) => readLive2DAsset(store.db, params.bundle, request.url))

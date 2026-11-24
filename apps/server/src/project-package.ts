@@ -4,6 +4,7 @@ import { validateBoxSettings } from './dialogue-box'
 import { exportModelBundles, installModelBundles } from './package-media'
 import { distinct, installPackedArchive, readPackedArchive } from './archive-transfer'
 import { packageDownload } from './package-file'
+import { validateSavedEnding, validateSceneRules, validateVariableDefinitions } from './story-rules'
 import { parseProjectPackage } from './project-package-schema'
 import type { StudioStore } from './store'
 
@@ -26,10 +27,17 @@ export async function importProjectPackage(store: StudioStore, file: File, origi
   distinct(project.characters.map(actor => actor.id), '角色')
   distinct(project.lore.map(entry => entry.id), '世界书条目')
   distinct(project.scenes.map(scene => scene.id), '场景')
+  try {
+    validateVariableDefinitions(project.variables ?? [])
+    for (const scene of project.scenes) validateSceneRules(project, scene)
+  } catch (error) {
+    throw new HttpError(400, error instanceof Error ? error.message : '剧情规则格式不正确')
+  }
   if (project.play && (project.play.history.at(-1)!.sceneId !== project.play.sceneId || !project.scenes.some(scene => scene.id === project.play!.sceneId))) {
     throw new HttpError(400, '当前试玩引用的场景不存在或与历史不符')
   }
   if (project.dialogueBox !== undefined) project.dialogueBox = validateBoxSettings(project, project.dialogueBox)
+  if (project.play) validateSavedEnding(project.play)
   if (!project.id.trim() || (project.originId !== undefined && !project.originId.trim())) throw new HttpError(400, '无效的作品来源编号')
   project.originId = project.originId ?? project.id
   project.id = crypto.randomUUID()

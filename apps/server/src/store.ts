@@ -4,6 +4,7 @@ import { dirname } from 'node:path'
 import { restoreGameTime, type Project } from '@galgame/shared'
 import { HttpError } from './errors'
 import { withCardDetails } from './imports'
+import { restoreStoryValues } from './story-rules'
 import { upgradeDemoStage } from './demo-upgrade'
 import { recordStageCgs } from './cg-album'
 import { loadPhoneChats, phoneSession, projectDocument } from './phone-store'
@@ -51,6 +52,7 @@ export class StudioStore {
     const project = JSON.parse(row.document) as Project
     upgradeDemoStage(project, this.demo)
     restoreGameTime(project)
+    restoreStoryValues(project)
     if (project.play && !project.play.seenCgs) recordStageCgs(project)
     project.worldview ??= ''
     project.characters = project.characters.map(withCardDetails)
@@ -66,6 +68,7 @@ export class StudioStore {
     const previousContacts = project.characters.map(character => character.id)
     const updated = await change(project)
     if (updated === undefined) return this.read(id).project
+    restoreStoryValues(updated)
     if (!options?.preserveAlbum) recordStageCgs(updated)
     updated.updatedAt = new Date().toISOString()
     return this.db.transaction(() => {

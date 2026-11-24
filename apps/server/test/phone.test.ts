@@ -76,6 +76,22 @@ test('offline SMS saves both sides to one contact, without changing the story, c
   expect((await send('你好', 'unknown')).status).toBe(404)
 })
 
+test('phone roleplay receives the current route state without changing the values', async () => {
+  await store.edit(project.id, draft => {
+    draft.variables = [{ id: 'trust', name: '对梅的信任', type: 'number', initialValue: 1 }]
+    draft.play!.variables = { trust: 3 }
+    return draft
+  })
+  enableModel()
+  spyOn(transport, 'fetch').mockImplementation(async (_url, init) => {
+    const system = JSON.parse(String(init?.body)).messages[0].content
+    expect(system).toContain('"name":"对梅的信任","type":"number","value":3')
+    return reply('那封信我收好了。')
+  })
+  await json(send('你还留着信吗？'))
+  expect(store.read(project.id).project.play?.variables).toEqual({ trust: 3 })
+})
+
 test('the real SDK sends only this contact thread and the visible story prefix; provider failure leaves history intact', async () => {
   await json(send('OTHER_PRIVATE_MESSAGE', second.id))
   await json(send('记住这条 MEI_MEMORY'))

@@ -28,9 +28,20 @@ const performance = t.Optional(t.Array(t.Object({
 export const lore = t.Object({ id: value, title: value, keys: t.Array(string), content: string, enabled: t.Boolean(), source })
 const phaseImages = t.Object({ dawn: t.Optional(string), day: t.Optional(string), dusk: t.Optional(string), night: t.Optional(string) })
 export const lineSchema = t.Object({ speaker: string, text: string, characterId: t.Optional(string), performance })
-export const choiceSchema = t.Object({ text: value, targetSceneId: t.Optional(string) })
+export const storyValueSchema = t.Union([t.Boolean(), t.Number()])
+export const storyVariableSchema = t.Object({
+  id: value, name: value, type: t.Union([t.Literal('number'), t.Literal('boolean')]), initialValue: storyValueSchema,
+})
+const condition = t.Object({
+  variableId: value, operator: t.Union([t.Literal('eq'), t.Literal('ne'), t.Literal('gt'), t.Literal('gte'), t.Literal('lt'), t.Literal('lte')]), value: storyValueSchema,
+})
+const effect = t.Object({ variableId: value, operation: t.Union([t.Literal('set'), t.Literal('add')]), value: storyValueSchema })
+export const choiceSchema = t.Object({
+  hideWhenLocked: t.Optional(t.Boolean()),
+  text: value, targetSceneId: t.Optional(string), conditions: t.Optional(t.Array(condition)), effects: t.Optional(t.Array(effect)),
+})
 export const scene = t.Object({
-  id: value, title: value, location: string, summary: string,
+  id: value, title: value, location: string, summary: string, ending: t.Optional(t.Object({ title: value })),
   backgroundPrompt: string, backgroundUrl: string, portraitCharacterId: t.Optional(string),
   phaseBackgrounds: t.Optional(phaseImages), phaseCgs: t.Optional(phaseImages), cgUrl: t.Optional(string),
   visualMode: t.Optional(t.Union([t.Literal('cg'), t.Literal('layered')])),

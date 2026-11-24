@@ -1,7 +1,7 @@
 import { expect, spyOn, test } from 'bun:test'
 import { Buffer } from 'node:buffer'
 import { crc32 } from 'node:zlib'
-import type { Project } from '@galgame/shared'
+import { createDemoProject, type Project } from '@galgame/shared'
 import { authorWithAI, generateChoices, generateNext } from '../src/ai'
 import { generateImage } from '../src/images'
 import { importFile } from '../src/imports'
@@ -48,6 +48,48 @@ function textChunk(key: string, object: unknown) {
   chunk.writeUInt32BE(crc32(chunk.subarray(4, payload.length + 8)), payload.length + 8)
   return chunk
 }
+
+test('live generation uses settled route variables and cannot select a guarded ending as the next backdrop', async () => {
+  const project = createDemoProject()
+  const ending = project.scenes.find(scene => scene.ending)!
+  project.play!.variables = { hasLetter: true, mioTrust: 4 }
+  const options = ['抬头望云', '走近长椅', '听一听风声']
+  const mock = spyOn(transport, 'fetch').mockImplementation(async (_url, init) => {
+    const prompt = JSON.parse(String(init?.body)).messages.at(-1).content
+    expect(prompt).toContain('"name":"澪的信任度","type":"number","value":4')
+    expect(prompt).not.toContain(ending.title)
+    return chat({ sceneId: ending.id, title: '云散', location: '站台', dialogue: [{ speaker: '旁白', text: '风停了。' }], choices: options })
+  })
+  try {
+    expect((await generateChoices(project, settings)).map(option => option.text)).toEqual(options)
+    expect((await generateNext(project, '抬头望云', settings)).turn.sceneId).toBe(project.play!.sceneId)
+    expect(project.play!.variables).toEqual({ hasLetter: true, mioTrust: 4 })
+  } finally { mock.mockRestore() }
+})
+
+test('single-scene AI edits preserve branch rules unless explicitly changed and validate variable references', async () => {
+  const project = createDemoProject()
+  const office = project.scenes.find(scene => scene.id === 'archive')!
+  const gated = office.choices.find(choice => choice.conditions?.length)!
+  let unknown = false
+  const mock = spyOn(transport, 'fetch').mockImplementation(async (_url, init) => {
+    const prompt = JSON.parse(String(init?.body)).messages.at(-1).content
+    expect(prompt).toContain('"id":"hasLetter"')
+    return chat({ choices: office.choices.map(({ text, targetSceneId }) => ({
+      text, targetSceneId, ...(unknown && text === gated.text && { conditions: [{ variableId: 'wrong-id', operator: 'eq', value: true }] }),
+    })), ...(unknown ? {} : { endingTitle: '值班室的灯' }) })
+  })
+  try {
+    const update = { kind: 'scene' as const, itemId: office.id, instruction: '这是结局场景，保留所有原有选项设定。' }
+    const result = await authorWithAI(project, update, settings)
+    const edited = result.scenes.find(scene => scene.id === office.id)!
+    expect(edited.ending?.title).toBe('值班室的灯')
+    expect(edited.choices).toEqual(office.choices)
+    unknown = true
+    await expect(authorWithAI(project, update, settings)).rejects.toThrow('变量')
+    expect(office.ending).toBeUndefined()
+  } finally { mock.mockRestore() }
+})
 
 test('uses the ccv3 PNG payload over the chara fallback and retains the image', async () => {
   const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/6V8AAAAASUVORK5CYII=', 'base64')

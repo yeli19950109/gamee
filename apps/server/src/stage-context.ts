@@ -1,6 +1,8 @@
 import { isDeepStrictEqual } from 'node:util'
 import { getCurrentMinutes, getGameTime, resolveDialogueBoxStyle, getPerformanceLines, resolvePerformance, resolveStagePlacement, getSceneCast, getSpeakingCharacterId, type Choice, type Dialogue, type PerformanceCue, type Project, type Scene, type StagePreview } from '@galgame/shared'
 import { characterContext, sceneContext } from './asset-context'
+import { routeVariables } from './ai-story-rules'
+import { validateChoiceRules } from './story-rules'
 import { HttpError } from './errors'
 import { describeBoxStyle, dialogueBoxContext } from './dialogue-box'
 import { validatePerformance, validatePerformanceEdits } from './performance'
@@ -20,6 +22,7 @@ export function stagePreview(project: Project, lineIndex = 0): StagePreview {
   const character = cast[0]
   const line = turn.dialogue[Math.min(lineIndex, Math.max(0, turn.dialogue.length - 1))]
   return {
+    ...(play.ending && { ending: play.ending }),
     dialogueBoxStyle: resolveDialogueBoxStyle(project.dialogueBox, project.characters, line),
     projectTitle: project.title, scene: { ...scene }, turn: { ...turn }, choices: play.choices, cast,
     portrait: character && { id: character.id, name: character.name, portraitUrl: character.portraitUrl },
@@ -40,6 +43,7 @@ export function stageContext(project: Project, index: number) {
     && turn.dialogue.some(line => line.characterId ? line.characterId === person.id : line.speaker === person.name))
   return {
     project: project.title, synopsis: project.synopsis, worldview: project.worldview,
+    storyVariables: routeVariables(project), ending: play.ending,
     dialogueBox: dialogueBoxContext(project), currentDialogueBox: describeBoxStyle(resolveDialogueBoxStyle(project.dialogueBox, project.characters, turn.dialogue[lineIndex])),
     scene: sceneContext(scene), cast: cast.map(characterContext), offstageSpeakers: offstageSpeakers.map(characterContext),
     currentPerformance, speakingCharacterId: getSpeakingCharacterId(cast, turn.dialogue, lineIndex),
@@ -75,6 +79,7 @@ export function editStagePerformance(project: Project, lineIndex: number, patch:
 }
 
 export interface StageEdit {
+  ending?: Scene['ending'] | null
   sceneId?: string | null
   title?: string | null
   location?: string | null
@@ -98,8 +103,15 @@ export function editCurrentTurn(project: Project, edit: StageEdit, authoredScene
     const timeline = getPerformanceLines(play, updated, 0)
     validatePerformanceEdits(project, scene, updated.dialogue, turn.dialogue, timeline.lines.slice(0, timeline.index))
   }
-  const choices = edit.choices ?? play.choices
-  const changed = !isDeepStrictEqual(turn, updated) || !isDeepStrictEqual(play.choices, choices)
+  const targetScene = authoredScene ?? project.scenes.find(entry => entry.id === updated.sceneId)!
+  let ending = play.ending
+  if (edit.ending !== undefined) ending = edit.ending ? { title: edit.ending.title, sceneId: updated.sceneId } : undefined
+  else if (ending && turn.sceneId !== updated.sceneId) ending = { ...ending, sceneId: updated.sceneId }
+  if (edit.choices) validateChoiceRules(project, edit.choices)
+  const choices = ending ? [] : edit.choices ?? (play.ending ? targetScene.choices : play.choices)
+  const changed = !isDeepStrictEqual(turn, updated) || !isDeepStrictEqual(play.choices, choices) || !isDeepStrictEqual(play.ending, ending)
+  if (ending) play.ending = ending
+  else delete play.ending
   play.sceneId = updated.sceneId
   play.history[play.history.length - 1] = updated
   play.choices = choices

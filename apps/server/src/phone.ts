@@ -1,6 +1,7 @@
 import { generateText } from 'ai'
 import { getCurrentMinutes, getGameTime, getPerformanceLines, getSceneCast, getSpeakingCharacterId, resolveStagePlacement, type Character, type PhoneMessage, type PhoneThreadResult, type Project } from '@galgame/shared'
 import { languageModel } from './ai'
+import { routeVariables } from './ai-story-rules'
 import { HttpError } from './errors'
 import { phoneSession } from './phone-store'
 import type { ServerSettings } from './settings'
@@ -46,7 +47,7 @@ function phoneContext(project: Project, actor: Character, lineIndex: number) {
     && resolveStagePlacement(scene, actor.id, timeline.lines, timeline.index).visible
   return {
     contact: { id: actor.id, name: actor.name, description: actor.description, personality: actor.personality, dialogueExample: actor.dialogueExample },
-    story: project.title,
+    story: project.title, storyVariables: routeVariables(project),
     // An earlier turn may have been left before its last line was read. Only its arrival and player action are certain.
     journey: play.history.slice(0, -1).map(({ title, location, input }) => ({ title, location, input })),
     current: { title: turn.title, location: turn.location, action: turn.input, time: getGameTime(getCurrentMinutes(project)), dialogue, onStage },

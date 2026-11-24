@@ -1,6 +1,7 @@
 import type { Character, Dialogue, GamePhase, ItemKind, LoreEntry, Project, Scene } from '@galgame/shared'
 import { HttpError } from './errors'
 import { validateSceneEdits } from './performance'
+import { validateSceneRules } from './story-rules'
 import { generateImage } from './images'
 import type { ServerSettings } from './settings'
 
@@ -25,6 +26,7 @@ export function putItem(project: Project, kind: ItemKind, id: string, item: Item
   }
   else if (kind === 'lore' && 'keys' in item) upsert(project.lore, item)
   else if (kind === 'scenes' && 'dialogue' in item) {
+    validateSceneRules(project, item)
     validateSceneEdits(project, item, project.scenes.find(scene => scene.id === id))
     upsert(project.scenes, item)
   }

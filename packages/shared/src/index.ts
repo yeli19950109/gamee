@@ -1,3 +1,6 @@
+import type { StoryCondition, StoryEffect, StoryEnding, StoryValue, StoryVariable } from './story-rules'
+export type { StoryCondition, StoryEffect, StoryEnding, StoryValue, StoryVariable } from './story-rules'
+export { getStoryValues, getChoiceLockReason, applyStoryEffects, getProtectedSceneIds, getPlayEnding } from './story-rules'
 import type { DialogueBoxSettings, DialogueBoxStyle } from './dialogue-box'
 export type { DialogueBoxBackground, DialogueBoxSettings, DialogueBoxStyle } from './dialogue-box'
 export { resolveDialogueBoxStyle, validateDialogueBoxBackground } from './dialogue-box'
@@ -64,6 +67,9 @@ export interface Dialogue {
 }
 
 export interface Choice {
+  hideWhenLocked?: boolean
+  conditions?: StoryCondition[]
+  effects?: StoryEffect[]
   text: string
   targetSceneId?: string
 }
@@ -71,6 +77,7 @@ export interface Choice {
 export type GamePhase = 'dawn' | 'day' | 'dusk' | 'night'
 
 export interface Scene {
+  ending?: StoryEnding
   id: string
   title: string
   location: string
@@ -132,6 +139,8 @@ export interface PhoneThreadResult {
 }
 
 export interface PlayState {
+  variables?: Record<string, StoryValue>
+  ending?: StoryEnding & { sceneId: string }
   routeAnchorId?: string
   sessionId?: string
   phoneChats?: Record<string, PhoneMessage[]>
@@ -182,6 +191,7 @@ export interface ProjectSummary {
 }
 
 export interface Project extends ProjectSummary {
+  variables?: StoryVariable[]
   originId?: string
   synopsis: string
   dialogueBox?: DialogueBoxSettings
@@ -222,6 +232,7 @@ export type StagePortrait = PortraitMedia & Pick<Character, 'id' | 'name' | 'loo
 
 export interface StagePreview {
   projectTitle: string
+  ending?: PlayState['ending']
   dialogueBoxStyle?: DialogueBoxStyle
   scene: Scene
   turn: Turn

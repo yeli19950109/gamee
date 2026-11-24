@@ -4,8 +4,10 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { generateText, Output } from 'ai'
 import { z } from 'zod'
-import { DEFAULT_TIME_SETTINGS, getPerformanceLines, getSceneCastIds, resolveStagePlacement, getCurrentMinutes, getGameTime, getNextMinutes, type AIRequest, type Character, type Choice, type Dialogue, type LoreEntry, type Project, type Scene, type Turn } from '@galgame/shared'
+import { DEFAULT_TIME_SETTINGS, getChoiceLockReason, getProtectedSceneIds, getPerformanceLines, getSceneCastIds, resolveStagePlacement, getCurrentMinutes, getGameTime, getNextMinutes, type AIRequest, type Character, type Choice, type Dialogue, type LoreEntry, type Project, type Scene, type Turn } from '@galgame/shared'
 import { characterContext, sceneContext } from './asset-context'
+import { authoredChoiceSchema, resolveAuthoredChoices, routeVariables } from './ai-story-rules'
+import { validateSceneRules } from './story-rules'
 import { applyDialogueBoxPatch, boxInstructions, dialogueBoxEditContext, dialogueBoxPatchSchema } from './dialogue-box'
 import { initialStagingSchema, patchInitialStaging, normalizePerformance, performanceSchema, validatePerformance, validateSceneEdits } from './performance'
 import { renderPortrait, renderSceneImage } from './items'
@@ -60,10 +62,8 @@ function sceneFields(settings: ServerSettings) {
     castMode: nullableField(z.enum(['together', 'speaking']), settings),
     castIds: nullableField(z.array(z.string()), settings).describe('从左到右的出场角色 ID'),
     initialStaging: initialStagingSchema(settings),
-    choices: z.array(z.object({
-      text: requiredText,
-      targetSceneId: z.string().nullable().describe('指向已有场景的 ID，自由续写用 null'),
-    })),
+    endingTitle: nullableField(z.string(), settings).describe('结局名称，空字符串表示普通场景'),
+    choices: z.array(authoredChoiceSchema(settings)),
   })
 }
 const playChoices = z.array(requiredText)
@@ -124,7 +124,7 @@ function authorContext(project: Project) {
     worldview: project.worldview,
     characters: project.characters.map(characterContext),
     lore: project.lore.filter(entry => entry.enabled).map(bookContext),
-    scenes: project.scenes.map(sceneContext),
+    variables: project.variables ?? [], scenes: project.scenes.map(sceneContext),
   }
 }
 
@@ -187,7 +187,7 @@ export async function authorWithAI(project: Project, request: AIRequest, setting
     case 'scene': {
       const current = target(project.scenes, itemId)
       const schema = sceneFields(settings)
-      const task = prompt('编排场景。CG 表示整张事件图，layered 表示角色叠在背景之上。出场列表按从左到右排列。', current && sceneContext(current))
+      const task = prompt('编排场景。CG 表示整张事件图，layered 表示角色叠在背景之上。按要求使用作品已有的变量设置分支条件和效果；结局填写 endingTitle。', current && sceneContext(current))
       const fields = current ? await revise(settings, schema, task) : await generate(settings, schema, task)
       const scene: Scene = current ? { ...current } : {
         id: crypto.randomUUID(), title: '', location: '', summary: '', backgroundPrompt: '', backgroundUrl: '', choices: [], dialogue: [],
@@ -206,9 +206,12 @@ export async function authorWithAI(project: Project, request: AIRequest, setting
       patchInitialStaging(scene, fields.initialStaging)
       if (fields.dialogue) scene.dialogue = resolveLines(project, fields.dialogue)
       validateSceneEdits(project, scene, current)
-      if (fields.choices) scene.choices = fields.choices.map(choice => ({
-        text: choice.text, targetSceneId: project.scenes.find(s => s.id === choice.targetSceneId)?.id,
-      }))
+      if (fields.endingTitle != null) {
+        if (fields.endingTitle.trim()) scene.ending = { title: fields.endingTitle.trim() }
+        else delete scene.ending
+      }
+      if (fields.choices) scene.choices = resolveAuthoredChoices(project, fields.choices, current?.choices)
+      validateSceneRules(project, scene)
       return { ...project, scenes: replace(project.scenes, scene) }
     }
     case 'dialogue': {
@@ -248,6 +251,7 @@ function playContext(project: Project, input: string) {
   if (!play) throw new HttpError(400, '请先开始试玩')
   const current = project.scenes.find(scene => scene.id === play.sceneId)
   const turn = play.history.at(-1)
+  const protectedScenes = getProtectedSceneIds(project)
   const timeline = turn ? getPerformanceLines(play, turn, turn.dialogue.length - 1) : { lines: [], index: -1 }
   const currentPlacement = current && getSceneCastIds(current).map(characterId => ({
     characterId, ...resolveStagePlacement(current, characterId, timeline.lines, timeline.index),
@@ -267,12 +271,13 @@ function playContext(project: Project, input: string) {
     worldview: project.worldview,
     characters: project.characters.map(characterContext),
     lore: lore.map(bookContext),
-    locations: project.scenes.map(scene => ({ id: scene.id, title: scene.title, location: scene.location, summary: scene.summary, castIds: getSceneCastIds(scene), castMode: scene.castMode, initialStaging: scene.initialStaging })),
-    currentScene: current && sceneContext(current), currentPlacement,
+    locations: project.scenes.filter(scene => scene.id === current?.id || !protectedScenes.has(scene.id)).map(scene => ({ id: scene.id, title: scene.title, location: scene.location, summary: scene.summary, castIds: getSceneCastIds(scene), castMode: scene.castMode, initialStaging: scene.initialStaging })),
+    currentScene: current && { ...sceneContext(current), choices: current.choices.filter(choice => !getChoiceLockReason(project, choice)) }, currentPlacement,
+    storyVariables: routeVariables(project),
     currentTime: getGameTime(getCurrentMinutes(project)),
     minutesPerTurn: (project.timeSettings ?? DEFAULT_TIME_SETTINGS).minutesPerTurn,
     history: play.history,
-    previousChoices: play.choices.map(choice => choice.text),
+    previousChoices: play.choices.filter(choice => !choice.hideWhenLocked || !getChoiceLockReason(project, choice)).map(choice => choice.text),
     playerInput: input,
   }
 }
@@ -280,7 +285,7 @@ function playContext(project: Project, input: string) {
 export async function generateChoices(project: Project, settings: ServerSettings): Promise<Choice[]> {
   const context = playContext(project, '')
   const { choices } = await generate(settings, z.object({ choices: playChoices }),
-    `基于当前故事提出三个全新的行动选项，避开刚出现的选项。先不要推进时间，也不要替玩家决定。\n${JSON.stringify(context)}`)
+    `根据当前路线的 storyVariables 和已发生的剧情提出三个新的可行行动，避开刚出现的选项。重抽不改变变量、时间或结局。\n${JSON.stringify(context)}`)
   return choices.map(text => ({ text }))
 }
 
@@ -291,8 +296,8 @@ export async function generateNext(project: Project, input: string, settings: Se
     title: requiredText, location: z.string(), dialogue: dialogueFields(settings), choices: playChoices,
   })
   const next = await generate(settings, schema,
-    `依据 currentTime 与 arrivalTime 推进剧情，使场景光线与时段相符。让玩家的行动产生可见的后果，续写一段新剧情（2 至 5 句对白或旁白），并提供三个接下来的行动方向。\n${JSON.stringify(context)}`)
-  const sceneId = project.scenes.find(scene => scene.id === next.sceneId)?.id ?? project.play!.sceneId
+    `依据 currentTime 与 arrivalTime 推进剧情。以 storyVariables 为当前路线已结算的事实，避免猜测或更改变量及宣告结局。请从 locations 选择背景，续写 2 至 5 句对白或旁白，并提供三个可行的行动。\n${JSON.stringify(context)}`)
+  const sceneId = context.locations.find(scene => scene.id === next.sceneId)?.id ?? project.play!.sceneId
   const dialogue = resolveLines(project, next.dialogue)
   const scene = project.scenes.find(entry => entry.id === sceneId)!
   const prior = project.play!.history.at(-1)

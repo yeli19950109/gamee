@@ -1,11 +1,13 @@
 import { isDeepStrictEqual } from 'node:util'
 import { stepCountIs, tool, ToolLoopAgent } from 'ai'
 import { z } from 'zod'
-import { getCurrentMinutes, getGameTime, type AgentResult, type AgentStep, type Character, type Choice, type ItemKind, type LoreEntry, type Project, type Scene, type StagePreview } from '@galgame/shared'
+import { getCurrentMinutes, getGameTime, type AgentResult, type AgentStep, type Character, type ItemKind, type LoreEntry, type Project, type Scene, type StagePreview } from '@galgame/shared'
 import { languageModel } from './ai'
 import { HttpError } from './errors'
 import { putItem, renderArt } from './items'
 import { characterContext, sceneContext } from './asset-context'
+import { authoredChoiceSchema, resolveAuthoredChoices, storyValueSchema } from './ai-story-rules'
+import { setStoryVariables, validateSceneRules } from './story-rules'
 import { applyDialogueBoxPatch, boxInstructions, dialogueBoxContext, dialogueBoxPatchSchema } from './dialogue-box'
 import { setGameTime } from './play'
 import { cueFields, initialStagingSchema, patchInitialStaging, normalizePerformance, performanceSchema, validateSceneEdits } from './performance'
@@ -35,7 +37,7 @@ function inspect(project: Project) {
     id: project.id, title: project.title, worldview: project.worldview, synopsis: project.synopsis,
     dialogueBox: dialogueBoxContext(project), characters: project.characters.map(characterContext),
     lore: project.lore.map(({ source: _source, ...fields }) => fields),
-    scenes: project.scenes.map(sceneContext),
+    variables: project.variables ?? [], scenes: project.scenes.map(sceneContext),
   }
 }
 
@@ -83,13 +85,7 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
       return { speaker, text, ...(characterId && { characterId }), ...(performance && { performance: normalizePerformance(performance) }) }
     })
   }
-  const options = editable(z.array(z.object({ text: nonempty, targetSceneId: editable(nonempty).describe('指向已有场景的 ID，AI 自由续写用 null') })))
-  function resolveChoices(choices: z.infer<typeof options>): Choice[] | undefined {
-    return choices?.map(({ text, targetSceneId }) => {
-      if (targetSceneId) existing(draft.scenes, targetSceneId)
-      return targetSceneId ? { text, targetSceneId } : { text }
-    })
-  }
+  const options = editable(z.array(authoredChoiceSchema(settings)))
   function save(kind: ItemKind, category: string, before: Item | undefined, item: Item) {
     const title = 'name' in item ? item.name : item.title
     if (!title.trim()) throw new Error(`请填写${category}名称`)
@@ -109,6 +105,7 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
         ? '正在与试玩舞台上的作者多轮交谈。依据舞台资料可直接回答普通问题；需要额外资料时用 inspectProject，要求修改时实际调用工具。用 writeCurrentLine 改当前这句，writeCurrentTurn 调整这一回合，作者要求改剧本时用 writeScene。setStageTime 设置存档中的故事时间。'
         : '先用 inspectProject 获取设定、素材与 ID。',
       '新建素材时 id 传 null，后续引用必须使用工具返回的真实 ID。修改时无关字段传 null。',
+      '故事开关和数值用 writeStoryVariable 定义，在 writeScene 的 choices 中引用返回的 variableId 编排 conditions（全部满足）和 effects（玩家真正选中时执行）。布尔只用 eq、ne 和 set，数值可以比较和加减。结局场景填写 endingTitle。作品变量定义与当前路线的已结算值分别保存。',
       '工具报错时核对资料并用同一工具修正。只在作者要求出图且生图服务已连接时调用 renderImage。已要求实际出图但服务不可用时明确说明。',
       '完成后停止调用工具，用简短中文交代实际结果。只读任务基于实际查询作答。不要声称执行了未调用的工具。',
       `生图服务：${settings.imageEndpoint ? '已连接' : '未配置'}。`,
@@ -144,6 +141,19 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
           return { id: draft.id, label: (changed ? '修改' : '保留') + projectFields[field], changed }
         }),
       }),
+      writeStoryVariable: tool({
+        description: '定义一个剧情开关或数值。新建时返回可用于条件和效果的 ID；编辑已有定义时传其 ID。initialValue 是新路线的初始值。',
+        inputSchema: z.object({ id, name: nonempty, type: z.enum(['boolean', 'number']), initialValue: storyValueSchema }),
+        execute: ({ id, ...fields }) => execute('writeStoryVariable', () => {
+          const variables = draft.variables ?? []
+          if (id != null && !variables.some(definition => definition.id === id)) throw new Error('找不到要修改的剧情变量')
+          const definition = { id: id ?? crypto.randomUUID(), ...fields }
+          const next = id == null ? [...variables, definition] : variables.map(item => item.id === id ? definition : item)
+          const changed = !isDeepStrictEqual(variables, next)
+          if (changed) setStoryVariables(draft, next)
+          return { id: definition.id, label: `编排剧情变量「${definition.name}」`, changed }
+        }),
+      }),
       writeCharacter: tool({
         description: '新建角色或修改角色卡指定字段，包括相遇情境、示例对白及立绘提示词。新建必须填写 name。',
         inputSchema: z.object({
@@ -174,9 +184,9 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
           id, title: editable(nonempty), location: editable(text), summary: editable(text), backgroundPrompt: editable(text),
           portraitCharacterId: editable(text), castIds: editable(z.array(nonempty)), initialStaging: initialStagingSchema(settings),
           visualMode: editable(z.enum(['cg', 'layered'])), castMode: editable(z.enum(['together', 'speaking'])),
-          dialogue: lines, choices: options,
+          dialogue: lines, choices: options, endingTitle: editable(text).describe('设置结局名称；空字符串取消结局'),
         }),
-        execute: ({ id, choices, dialogue, castIds, initialStaging, ...changes }) => execute('writeScene', () => {
+        execute: ({ id, choices, dialogue, castIds, initialStaging, endingTitle, ...changes }) => execute('writeScene', () => {
           const before = existing(draft.scenes, id)
           if (changes.portraitCharacterId) existing(draft.characters, changes.portraitCharacterId)
           const scene = applyFields<Scene>(before ?? {
@@ -191,12 +201,18 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
           patchInitialStaging(scene, initialStaging)
           const resolvedLines = resolveLines(dialogue)
           if (resolvedLines) scene.dialogue = resolvedLines
-          const resolved = resolveChoices(choices)
+          const resolved = choices && resolveAuthoredChoices(draft, choices, before?.choices)
           if (resolved) scene.choices = resolved
+          if (endingTitle != null) {
+            if (endingTitle.trim()) scene.ending = { title: endingTitle.trim() }
+            else delete scene.ending
+          }
+          validateSceneRules(draft, scene)
           let synced = false
           if (stage && scene.id === draft.play?.sceneId) {
             validateSceneEdits(draft, scene, before)
-            synced = editCurrentTurn(draft, { title: changes.title, location: changes.location, dialogue: resolvedLines, choices: resolved }, scene)
+            synced = editCurrentTurn(draft, { title: changes.title, location: changes.location, dialogue: resolvedLines, choices: resolved,
+              ...(endingTitle != null && { ending: scene.ending ?? null }) }, scene)
           }
           const receipt = save('scenes', '场景', before, scene)
           return synced && !receipt.changed ? { ...receipt, changed: true, label: '同步当前舞台内容' } : receipt
@@ -254,7 +270,8 @@ export async function runAuthorAgent(project: Project, instruction: string, sett
           description: '仅更新当前试玩回合的标题、地点、对白和选项。sceneId 可切换画面使用的已有场景。保留剧本与历史回合。',
           inputSchema: z.object({ sceneId: editable(nonempty), title: editable(nonempty), location: editable(text), dialogue: lines, choices: options }),
           execute: ({ choices, dialogue, ...fields }) => execute('writeCurrentTurn', () => {
-            const changed = editCurrentTurn(draft, { ...fields, dialogue: resolveLines(dialogue), choices: resolveChoices(choices) })
+            const changed = editCurrentTurn(draft, { ...fields, dialogue: resolveLines(dialogue),
+              choices: choices && resolveAuthoredChoices(draft, choices, draft.play!.choices) })
             return { id: draft.play!.sceneId, label: changed ? '调整当前舞台回合' : '保留当前舞台回合', changed }
           }),
         }),

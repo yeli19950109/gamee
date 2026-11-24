@@ -1,9 +1,42 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { Project } from '@galgame/shared'
 
+function upgradePostmarkRoute(project: Project, demo: Project) {
+  const endingId = 'postmark-ending'
+  if (project.title !== demo.title || project.variables !== undefined || !demo.variables?.length || project.scenes.some(scene => scene.id === endingId)) return
+  const ending = demo.scenes.find(scene => scene.id === endingId)
+  const opening = project.scenes.find(scene => scene.id === 'platform')
+  const office = project.scenes.find(scene => scene.id === 'archive')
+  const newOpening = demo.scenes.find(scene => scene.id === 'platform')
+  const newOffice = demo.scenes.find(scene => scene.id === 'archive')
+  if (!ending || !opening || !office || !newOpening || !newOffice) return
+  if (ending.castIds?.some(id => !project.characters.some(actor => actor.id === id))) return
+  for (const [saved, template] of [[opening, newOpening], [office, newOffice]] as const) {
+    if (saved.ending || saved.title !== template.title || saved.summary !== template.summary || saved.dialogue.length !== template.dialogue.length ||
+      saved.dialogue.some((line, i) => line.speaker !== template.dialogue[i]!.speaker || line.text !== template.dialogue[i]!.text)) return
+  }
+  const oldOpening = newOpening.choices.map(({ effects: _effects, ...choice }) => choice)
+  const oldOffice = newOffice.choices.filter(choice => choice.targetSceneId !== endingId)
+  if (!isDeepStrictEqual(opening.choices, oldOpening) || !isDeepStrictEqual(office.choices, oldOffice)) return
+
+  project.variables = structuredClone(demo.variables)
+  opening.choices = structuredClone(newOpening.choices)
+  office.choices = structuredClone(newOffice.choices)
+  project.scenes.push(structuredClone(ending))
+  const play = project.play
+  if (play?.sceneId === opening.id && play.history.length === 1 && isDeepStrictEqual(play.choices, oldOpening)) {
+    play.choices = structuredClone(opening.choices)
+  }
+}
+
 /** Upgrade stock demo scenes only while they still use the original artwork and staging. */
 export function upgradeDemoStage(project: Project, demo: Project) {
   if (project.id !== 'kirishima-letters' || project.id !== demo.id) return
+  upgradeStockStaging(project, demo)
+  upgradePostmarkRoute(project, demo)
+}
+
+function upgradeStockStaging(project: Project, demo: Project) {
   const mio = project.characters.find(actor => actor.id === 'mio')
   const keeper = demo.characters.find(actor => actor.id === 'kirishima-stationmaster')
   for (const scene of project.scenes) {

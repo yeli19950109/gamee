@@ -1,6 +1,6 @@
 import { getSchemaValidator, t } from 'elysia'
 import type { ProjectPackage, SavePackage } from '@galgame/shared'
-import { character, choiceSchema, lineSchema, lore, scene } from './schema'
+import { character, choiceSchema, lineSchema, lore, scene, storyValueSchema, storyVariableSchema } from './schema'
 import { HttpError } from './errors'
 
 const text = t.String()
@@ -15,6 +15,7 @@ const turn = t.Object({
 const photo = { sceneId: id, title: text, location: text, timeMinutes: index }
 const progress = {
   sceneId: id, history: t.Array(turn, { minItems: 1 }), choices: t.Array(choiceSchema),
+  variables: t.Optional(t.Record(t.String(), storyValueSchema)), ending: t.Optional(t.Object({ title: id, sceneId: id })),
   directorChat: t.Optional(t.Array(t.Object({ role, text }))),
   phoneChats: t.Optional(t.Record(t.String(), t.Array(t.Object({ id, role, text, timeMinutes: index, createdAt: timestamp })))),
 }
@@ -40,6 +41,7 @@ const modelBundlesSchema = t.Array(t.Object({ id, files: t.Array(t.Object({ path
 const projectValidator = getSchemaValidator(t.Object({
   format: t.Literal('luma-project'), version: t.Literal(1),
   project: t.Object({
+    variables: t.Optional(t.Array(storyVariableSchema)),
     id, originId: t.Optional(id), title: id, updatedAt: text, synopsis: text, worldview: text, dialogueBox: t.Optional(t.Unknown()),
     timeSettings: t.Optional(t.Object({ startMinutes: t.Integer({ minimum: 0, maximum: 1439 }), minutesPerTurn: index })),
     characters: t.Array(character), lore: t.Array(lore), scenes: t.Array(scene), play: t.Union([play, t.Null()]),

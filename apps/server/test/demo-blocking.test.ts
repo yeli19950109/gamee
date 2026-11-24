@@ -24,3 +24,29 @@ test('the stock archive gains entrance cues without replacing custom staging or 
   expect(customScene.initialStaging).toBeUndefined()
   expect(customScene.dialogue[2]!.performance).toEqual([{characterId: 'mio', x: 45}])
 })
+
+test('only the original demo choices receive the postmark rules and ending on upgrade', () => {
+  const demo = createDemoProject()
+  const old = structuredClone(demo)
+  delete old.variables
+  delete old.play!.variables
+  old.scenes = old.scenes.filter(scene => scene.id !== 'postmark-ending')
+  old.scenes[0]!.choices = old.scenes[0]!.choices.map(({ effects: _effects, ...choice }) => choice)
+  old.play!.choices = structuredClone(old.scenes[0]!.choices)
+  const office = old.scenes.find(scene => scene.id === 'archive')!
+  office.choices = office.choices.filter(choice => choice.targetSceneId !== 'postmark-ending')
+  const custom = structuredClone(old)
+  custom.scenes[0]!.choices[0]!.text = '保留我的剧本'
+  upgradeDemoStage(custom, demo)
+  expect(custom.variables).toBeUndefined()
+  expect(custom.scenes[0]!.choices[0]!.text).toBe('保留我的剧本')
+  const rewritten = structuredClone(old)
+  rewritten.scenes[0]!.dialogue[0]!.text = '另一位旅客抵达了海岛。'
+  upgradeDemoStage(rewritten, demo)
+  expect(rewritten.scenes.some(scene => scene.id === 'postmark-ending')).toBe(false)
+  upgradeDemoStage(old, demo)
+  upgradeDemoStage(old, demo)
+  expect(demo.variables).toEqual(old.variables)
+  expect(old.play!.choices).toEqual(demo.play!.choices)
+  expect(old.scenes.filter(scene => scene.ending)).toHaveLength(1)
+})

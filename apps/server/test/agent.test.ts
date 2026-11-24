@@ -64,6 +64,40 @@ function toolOutput<T>(body: ChatRequest, id: string): T {
   return JSON.parse(result.content) as T
 }
 
+test('the author can build a runnable gated ending using a variable ID returned by a tool', async () => {
+  let flag = '', end = '', start = ''
+  model((step, body) => {
+    if (step === 1) return tool('flag', 'writeStoryVariable', { id: null, name: '拿到钥匙', type: 'boolean', initialValue: false })
+    if (step === 2) {
+      flag = toolOutput<{ id: string }>(body, 'flag').id
+      return tool('ending', 'writeScene', { id: null, title: '天台', endingTitle: '门后的天空', dialogue: [{ speaker: '旁白', text: '天光洒进楼梯间。' }] })
+    }
+    if (step === 3) {
+      end = toolOutput<{ id: string }>(body, 'ending').id
+      return tool('opening', 'writeScene', { id: null, title: '门前' })
+    }
+    if (step === 4) {
+      start = toolOutput<{ id: string }>(body, 'opening').id
+      return tool('link', 'writeScene', { id: start, choices: [
+        { text: '领取钥匙', targetSceneId: start, effects: [{ variableId: flag, operation: 'set', value: true }] },
+        { text: '打开门', targetSceneId: end, hideWhenLocked: true, conditions: [{ variableId: flag, operator: 'eq', value: true }] },
+      ] })
+    }
+    return finish('已连接钥匙和天台结局。')
+  })
+  const response = await run('写一个拿到钥匙后才能开门的结局。')
+  expect(response.status, await response.clone().text()).toBe(200)
+  const begin = await request('/play/start', 'POST', { sceneId: start })
+  expect(begin.ok).toBe(true)
+  expect((await begin.json() as Project).play!.choices[1]!.hideWhenLocked).toBe(true)
+  expect((await request('/play/advance', 'POST', { input: '打开门' })).ok).toBe(false)
+  const picked = await (await request('/play/advance', 'POST', { input: '领取钥匙' })).json() as Project
+  expect(picked.play?.variables?.[flag]).toBe(true)
+  const done = await (await request('/play/advance', 'POST', { input: '打开门' })).json() as Project
+  expect(done.play?.ending).toEqual({ title: '门后的天空', sceneId: end })
+  expect(done.play?.choices).toEqual([])
+})
+
 test('the model can use a generated character ID to stage a scene, revise it and inspect its own changes', async () => {
   let characterId = '', sceneId = ''
   const dialogue = [{ speaker: '槐弥', text: '来借书吗？' }]

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type { PackageSnapshot, PlaySave, ProjectPackage, RouteNode } from '@galgame/shared'
 import { HttpError } from './errors'
 import { unpackSnapshot } from './play-archive'
+import { validateSavedEnding } from './story-rules'
 import type { StudioStore } from './store'
 
 type Archive = ProjectPackage['archive']
@@ -43,6 +44,7 @@ function prepareArchive(archive: Archive, anchorId?: string) {
   const checked = new Set<string>()
   const ordered: string[] = []
   for (const { node, snapshot } of archive.nodes) {
+    validateSavedEnding(snapshot)
     const last = snapshot.history.at(-1)!
     if (node.turnNumber !== snapshot.history.length || node.lineIndex >= Math.max(1, last.dialogue.length) ||
       node.sceneId !== snapshot.sceneId || last.sceneId !== snapshot.sceneId) throw new HttpError(400, '路线节点与试玩快照不一致')
