@@ -17,6 +17,7 @@ type Props = {
   onProject: (project: Project) => void
   initialTab?: StudioTab; initialItemId?: string
   onDirtyChange?: (dirty: boolean) => void
+  onBusyChange?: (busy: boolean) => void
   modelConnected: boolean
   onOpenModelSettings: () => void
 }
@@ -311,7 +312,7 @@ function SceneFields({ item, set, project, onDialogueAI, extra }: { item: Scene;
 
 function itemName(draft: Draft) { return draft.kind === 'characters' ? draft.item.name : draft.item.title }
 
-export default function Studio({ project, onProject, initialItemId, initialTab: tab = 'project', onDirtyChange, modelConnected, onOpenModelSettings }: Props) {
+export default function Studio({ project, onProject, initialItemId, initialTab: tab = 'project', onDirtyChange, onBusyChange, modelConnected, onOpenModelSettings }: Props) {
   const [draft, setDraft] = useState<Draft | null>(() => readDraft(project, tab, initialItemId))
   const [dirty, setDirty] = useState(false)
   const [busy, setBusy] = useState('')
@@ -339,6 +340,11 @@ export default function Studio({ project, onProject, initialItemId, initialTab: 
     onDirtyChange?.(dirty)
     return () => { if (dirty) onDirtyChange?.(false) }
   }, [dirty, onDirtyChange])
+
+  useEffect(() => {
+    onBusyChange?.(Boolean(busy))
+    return () => { if (busy) onBusyChange?.(false) }
+  }, [busy, onBusyChange])
 
   function select(value: Draft | null) {
     setDraft(value); setDirty(false); setAIKind(null); setInstruction(''); setError(''); setNotice(''); setRevision(n => n + 1)

@@ -108,3 +108,24 @@ a.button { text-decoration: none }
 
 }
 .agent-status { border: 0; background: transparent; color: var(--purple); padding: 4px 0 }
+.project-list { max-height: 32dvh; overflow-y: auto; overscroll-behavior: contain; }
+.project-list strong { min-width: 0; overflow-wrap: anywhere; }
+.project-list svg { flex: none; }
+.project-list code { flex: none; font: 11px ui-monospace,monospace; color: var(--muted); }
+.project-list > button[aria-current="true"] { border-color: #675378; background: #312937; }
+.project-transfer { border-top: 1px solid var(--line); padding-top: 15px; margin-top: 18px; }
+.project-transfer h3 { margin: 0 0 4px; font-size: 15px; font-weight: 600; }
+.project-transfer-hint, .project-transfer-draft { margin: 0; font-size: 12px; line-height: 1.6; color: var(--muted); }
+.project-transfer-draft { margin-top: 5px; color: #e3c9a3; }
+.project-progress-option { display: flex; align-items: center; gap: 7px; font-size: 13px; margin: 12px 0 2px; }
+.project-progress-option input { accent-color: var(--purple); margin: 0; }
+.project-package-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.project-package-actions .button { background: #2c2634; border-color: #493a56; color: #e3cafa; }
+.project-package-actions .button:hover:not(:disabled) { background: #382e42; }
+.project-package-progress { display: grid; gap: 5px; margin-top: 10px; }
+.project-package-progress p, .project-package-success { display: flex; align-items: center; gap: 7px; margin: 0; overflow-wrap: anywhere; color: #d7bde9; font-size: 13px; }
+.project-package-progress progress { width: 100%; height: 6px; accent-color: var(--purple); }
+.project-package-progress small { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.project-package-success, .project-package-error { margin: 10px 0 0; }
+.notice.project-transfer-result { color: #ddc6f0; background: #2c2534; border-color: #4e3e5b; }
+@media (max-height: 520px) { .project-list { max-height: 28dvh; } }

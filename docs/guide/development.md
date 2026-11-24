@@ -29,11 +29,13 @@ bun run build
 bun run start
 ```
 
-后端接受 `HOST`、`PORT` 和 `DATA_DIR` 三个环境变量。例如，以下命令使用单独的数据目录，在本机 3100 端口运行构建版。如果更改开发后端地址，还需要同步修改 `apps/web/vite.config.ts` 的 API 代理目标。
+用 `HOST`、`PORT` 和 `DATA_DIR` 指定后端的监听地址、端口及数据目录。例如，以下命令使用单独的数据目录，在本机 3100 端口运行构建版。如果更改开发后端地址，还需要同步修改 `apps/web/vite.config.ts` 的 API 代理目标。
 
 ```sh
 DATA_DIR=./local-test-data HOST=127.0.0.1 PORT=3100 bun run start
 ```
+
+导入含有大量图片或 Live2D 模型的作品包时，如果收到 HTTP 413，说明上传请求超过容量限制。后端默认接受最大 128 MiB 的请求体。可按包大小设置 `LUMA_MAX_UPLOAD_MB` 并重启后端，例如 `LUMA_MAX_UPLOAD_MB=512 bun run start`。通过反向代理访问时，其上传上限也需要容纳该文件。
 
 ## 源码分布
 
@@ -64,6 +66,8 @@ DATA_DIR=./local-test-data HOST=127.0.0.1 PORT=3100 bun run start
 | 最近使用的作品、浏览器中的翻页位置与自动演出偏好 | 当前浏览器的本地存储。命名存档另行记录保存时的对白页码。 |
 
 ### 备份与恢复
+
+迁移单部作品时，在「我的作品」导出并导入作品包即可。要迁移所有作品以及模型配置，可备份整个数据库。[单部作品的导出与导入](/guide/studio#project-transfer)
 
 1. 停止运行中的 Bun 后端。数据库使用 WAL 模式，停止服务后复制整个数据目录，可同时保留数据库及其配套文件。
 2. 把实际使用的 `DATA_DIR`（默认 `data`）完整复制到备份位置。若作品通过 URL 引用外部图片或模型，请另行保留对应文件或维持原地址可访问。数据库保存的是这些素材的引用。

@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
-import { Bookmark, CornerDownRight, GitBranch, LoaderCircle, Plus, RotateCcw, X } from 'lucide-react'
-import { getCurrentMinutes, getGameTime, type PlayArchive as ArchiveData, type PlayRestore, type Project, type RouteNode } from '@galgame/shared'
+import { Bookmark, CornerDownRight, Download, GitBranch, LoaderCircle, Plus, RotateCcw, Upload, X } from 'lucide-react'
+import { getCurrentMinutes, getGameTime, type PlayArchive as ArchiveData, type PlayRestore, type PlaySave, type Project, type RouteNode } from '@galgame/shared'
 import { api } from './api'
+import { downloadPackage, uploadPackage } from './project-transfer'
 import './play-archive.css'
 
 type Tab = 'saves' | 'route'
+const operations = { read: '正在读取存档与路线…', save: '正在保存…', restore: '正在恢复进度…', import: '正在导入存档文件…', export: '正在导出存档文件…' }
 type Props = {
   project: Project
   lineIndex: number
@@ -119,11 +121,12 @@ export default function PlayArchive({ project, lineIndex, initialTab = 'saves', 
   const [tab, setTab] = useState<Tab>(initialTab)
   const [archive, setArchive] = useState<ArchiveData | null>(null)
   const [name, setName] = useState('')
-  const [busy, setBusy] = useState<'read' | 'save' | 'restore' | null>('read')
+  const [busy, setBusy] = useState<keyof typeof operations | null>('read')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [reload, setReload] = useState(0)
   const dialog = useRef<HTMLDialogElement>(null)
+  const saveFile = useRef<HTMLInputElement>(null)
   const mutation = useRef<AbortController | null>(null)
   const base = '/projects/' + encodeURIComponent(project.id) + '/play'
   const play = project.play
@@ -157,38 +160,58 @@ export default function PlayArchive({ project, lineIndex, initialTab = 'saves', 
 
   function close() { if (!mutation.current) onClose() }
 
-  async function mutate(kind: 'save' | 'restore', path: string, fields?: { name: string }, reopenChoices = false) {
+  async function run(kind: Exclude<keyof typeof operations, 'read'>, operation: (signal: AbortSignal) => Promise<void>) {
     if (mutation.current || busy) return
     const controller = new AbortController()
     mutation.current = controller
     setBusy(kind)
     setError('')
     setNotice('')
-    const body = { ...fields, lineIndex, sessionId: play ? play.sessionId ?? '' : undefined }
     try {
-      if (kind === 'save') {
-        const result = await api<ArchiveData>(base + path, 'POST', body, controller.signal)
-        if (mutation.current !== controller) return
-        setArchive(result)
-        setName('')
-        setNotice('已创建存档「' + fields!.name + '」')
-      } else {
-        const result = await api<PlayRestore>(base + path, 'POST', body, controller.signal)
-        if (mutation.current === controller) onRestore(result.project, result.lineIndex, reopenChoices)
-      }
+      await operation(controller.signal)
     } catch (cause) {
       if (mutation.current === controller) setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
       if (mutation.current === controller) { mutation.current = null; setBusy(null) }
     }
   }
+  const cursor = { lineIndex, sessionId: play ? play.sessionId ?? '' : undefined }
   function createSave(event: FormEvent) {
     event.preventDefault()
-    if (name.trim() && live) void mutate('save', '/saves', { name: name.trim() })
+    const label = name.trim()
+    if (!label || !live) return
+    void run('save', async signal => {
+      const next = await api<ArchiveData>(base + '/saves', 'POST', { ...cursor, name: label }, signal)
+      signal.throwIfAborted()
+      setArchive(next)
+      setName('')
+      setNotice('已创建存档「' + label + '」')
+    })
+  }
+  function restore(path: string, reopenChoices = false) {
+    void run('restore', async signal => {
+      const result = await api<PlayRestore>(base + path, 'POST', cursor, signal)
+      signal.throwIfAborted()
+      onRestore(result.project, result.lineIndex, reopenChoices)
+    })
+  }
+  function exportSave(save: PlaySave) {
+    void run('export', async signal => {
+      const url = '/api' + base + '/saves/' + encodeURIComponent(save.id) + '/export'
+      const filename = await downloadPackage(url, save.name + '.luma-save.json', { signal })
+      setNotice('已开始下载「' + filename + '」')
+    })
+  }
+  function importSave(file: File) {
+    void run('import', async signal => {
+      const next = await uploadPackage<ArchiveData>('/api' + base + '/saves/import', file, { signal })
+      setArchive(next)
+      setNotice('存档已加入列表，点击「读取」可从存档处继续。')
+    })
   }
   const saves = [...(archive?.saves ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   const nodes = new Map(archive?.nodes.map(node => [node.id, node]))
-  const mutating = busy === 'save' || busy === 'restore'
+  const mutating = busy !== null && busy !== 'read'
   return <dialog ref={dialog} className="play-archive" aria-labelledby="pa-title"
     onCancel={event => { event.preventDefault(); close() }}
     onClick={event => {
@@ -203,7 +226,7 @@ export default function PlayArchive({ project, lineIndex, initialTab = 'saves', 
       )}
     </nav>
     {(busy || notice) && <p role="status" className="pa-status">{busy && <LoaderCircle className="spin" size={14} />}
-      {busy === 'read' ? '正在读取存档与路线…' : busy === 'save' ? '正在保存…' : busy === 'restore' ? '正在恢复进度…' : notice}
+      {busy ? operations[busy] : notice}
     </p>}
     {error && <div className="pa-error" role="alert"><span>{error}</span>{!archive && <button type="button" onClick={() => setReload(n => n + 1)}>重新读取</button>}</div>}
     <div className="pa-content">
@@ -215,6 +238,16 @@ export default function PlayArchive({ project, lineIndex, initialTab = 'saves', 
             <button className="pa-primary" type="submit" disabled={!name.trim() || !!busy}><Plus size={15} />创建存档</button>
           </div>
         </form>}
+        <div className="pa-files">
+          <h3>命名存档</h3>
+          <input ref={saveFile} hidden type="file" accept=".luma-save.json,.json,application/json" aria-label="选择存档文件"
+            onChange={event => {
+              const file = event.target.files?.[0]
+              event.target.value = ''
+              if (file) importSave(file)
+            }}/>
+          <button type="button" className="pa-outline" disabled={!!busy} onClick={() => saveFile.current?.click()}><Upload size={14}/>导入存档</button>
+        </div>
         {archive && (saves.length ? <ul className="pa-saves" aria-label="已命名存档">{saves.map(save => {
           const node = nodes.get(save.nodeId)
           return <li key={save.id}>
@@ -224,11 +257,14 @@ export default function PlayArchive({ project, lineIndex, initialTab = 'saves', 
               {node.input && <p className="pa-save-choice"><CornerDownRight size={12} />{actionLabel(node)}</p>}
             </>}
             <time dateTime={save.createdAt}>保存于 {dateFormat.format(new Date(save.createdAt))}</time></div>
-            <button type="button" className="pa-outline" disabled={!!busy} aria-label={'读取存档「' + save.name + '」'} onClick={() => void mutate('restore', '/saves/' + encodeURIComponent(save.id) + '/load')}>读取</button>
+            <div className="pa-save-actions">
+              <button type="button" className="pa-link" disabled={!!busy} aria-label={'导出存档「' + save.name + '」'} onClick={() => exportSave(save)}><Download size={14}/>导出</button>
+              <button type="button" className="pa-outline" disabled={!!busy} aria-label={'读取存档「' + save.name + '」'} onClick={() => restore('/saves/' + encodeURIComponent(save.id) + '/load')}>读取</button>
+            </div>
           </li>
         })}</ul> : <p className="pa-empty">{live ? '还没有命名存档。' : '暂无存档。开始试玩后可以保存进度。'}</p>)}
       </> : archive && <RouteView archive={archive} live={live} disabled={!!busy}
-        restore={(id, reopenChoices) => void mutate('restore', '/route/' + encodeURIComponent(id) + '/restore', undefined, reopenChoices)} />}
+        restore={(id, reopenChoices) => restore('/route/' + encodeURIComponent(id) + '/restore', reopenChoices)} />}
     </div>
   </dialog>
 }

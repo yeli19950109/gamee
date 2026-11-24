@@ -44,6 +44,9 @@ dialog.play-archive {
 .pa-outline:hover:not(:disabled) { border-color: var(--pa-tint); }
 .pa-meta, .pa-location, .pa-saves time { color: var(--pa-muted); font-size: 12px; line-height: 1.6; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .pa-saves { display: grid; gap: 7px; padding: 0; margin: 0; list-style: none; }
+.pa-files, .pa-save-actions { display: flex; align-items: center; gap: 10px; }
+.pa-files { justify-content: space-between; }
+.pa-save-actions { flex: none; }
 .pa-saves li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 2px; border-bottom: 1px solid var(--pa-edge); }
 .pa-saves li > div { min-width: 0; }
 .pa-saves li:last-child { border-bottom: 0; }

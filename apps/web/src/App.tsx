@@ -6,6 +6,7 @@ import Studio from './Studio'
 import AgentStudio from './AgentStudio'
 import Settings from './Settings'
 import Dialog from './Dialog'
+import ProjectTransfer from './ProjectTransfer'
 import { api } from './api'
 
 type View = 'project' | 'agent' | 'characters' | 'lore' | 'scenes'
@@ -29,9 +30,14 @@ export default function App({ projectId }: { projectId?: string }) {
   const [dirty, setDirty] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [transferBusy, setTransferBusy] = useState(false)
+  const [studioBusy, setStudioBusy] = useState(false)
+  const [notice, setNotice] = useState('')
   const [agentRunning, setAgentRunning] = useState(false)
   const [agentRevision, setAgentRevision] = useState(0)
   const modelConnected = !!settings && settings.provider !== 'demo'
+  const projectLocked = agentRunning || studioBusy
+  const dialogBusy = busy || transferBusy
   const applyProject = useCallback((next: Project) => {
     if (activeId.current && next.id !== activeId.current) return
     setProject(next)
@@ -64,27 +70,43 @@ export default function App({ projectId }: { projectId?: string }) {
     return !dirty || window.confirm('离开后会丢弃尚未保存的编辑，继续吗？')
   }
   function navigate(next: View) {
+    if (studioBusy && view !== next) return
     if (view === next || canLeave()) showView(next)
   }
+  function openProjects() {
+    if (projectLocked) return
+    setError('')
+    setModal('projects')
+    setMenu(false)
+  }
+  function activate(next: Project, imported = false) {
+    activeId.current = next.id
+    applyProject(next)
+    localStorage.setItem('luma-project', next.id)
+    window.history.replaceState(null, '', '/studio/' + encodeURIComponent(next.id))
+    setTitle('')
+    setModal(null)
+    setError('')
+    setNotice(imported ? '已导入并打开新作品「' + next.title + '」。' : '')
+    showView('project')
+  }
   async function switchProject(id?: string) {
-    if (busy || !canLeave()) return
+    if (dialogBusy || projectLocked) return
+    if (id === project?.id && id !== undefined) { setModal(null); return }
+    if (!canLeave()) return
     setBusy(true)
     setError('')
     try {
       const next = id ? await api<Project>('/projects/' + id) : await api<Project>('/projects', 'POST', { title: title.trim() })
-      activeId.current = next.id
-      applyProject(next)
-      localStorage.setItem('luma-project', next.id)
-      setModal(null)
-      setTitle('')
-      window.history.replaceState(null, '', '/studio/' + encodeURIComponent(next.id))
-      showView('project')
+      activate(next)
     } catch (err) { setError((err as Error).message) }
     finally { setBusy(false) }
   }
   const coverScene = project?.scenes[0]
   const cover = coverScene?.visualMode === 'cg' ? coverScene.cgUrl : coverScene?.backgroundUrl
-  const renderLink = (link: typeof links[number]) => <button key={link.id} onClick={() => navigate(link.id)}
+  const titleCounts = new Map<string, number>()
+  for (const item of projects) titleCounts.set(item.title, (titleCounts.get(item.title) ?? 0) + 1)
+  const renderLink = (link: typeof links[number]) => <button key={link.id} onClick={() => navigate(link.id)} disabled={studioBusy && view !== link.id}
     className={'nav-link ' + (view === link.id ? 'selected' : '')} aria-current={view === link.id ? 'page' : undefined}>
     <link.icon size={18} strokeWidth={1.75}/><span>{link.title}</span>
     {link.id === 'agent' && agentRunning && <LoaderCircle size={14} className="nav-tail spin" aria-label="正在创作"/>}
@@ -96,9 +118,9 @@ export default function App({ projectId }: { projectId?: string }) {
       <div className="brand"><img src="/luma.svg" alt=""/><div><strong>星幕</strong><span>LUMA ENGINE</span></div>
         <button className="mobile-close icon-control" aria-label="收起导航" onClick={() => setMenu(false)}><PanelLeftClose size={18}/></button>
       </div>
-      <button className="project-switch" disabled={agentRunning} onClick={() => { setModal('projects'); setMenu(false) }}>
+      <button className="project-switch" disabled={projectLocked} onClick={openProjects} aria-haspopup="dialog" title="我的作品 · 切换、导入与导出">
         <span className="switch-thumb">{cover ? <img src={cover} alt=""/> : <BookOpen size={19}/>}</span>
-        <span><small>当前作品</small><b>{project?.title || '选择作品'}</b></span><ChevronsUpDown className="switch-caret" size={15}/>
+        <span><small>我的作品</small><b>{project?.title || '选择作品'}</b></span><ChevronsUpDown className="switch-caret" size={15}/>
       </button>
       <nav aria-label="主导航">
         <div className="nav-label">工作空间</div>
@@ -115,14 +137,15 @@ export default function App({ projectId }: { projectId?: string }) {
       <header className="topbar">
         <button className="mobile-open icon-control" onClick={() => setMenu(true)} aria-label="展开导航"><Menu size={20}/></button>
         <span className="crumb-workspace"><Workflow size={15}/>创作工作台</span><ChevronRight size={12}/>
-        <button className="crumb-project" disabled={agentRunning} onClick={() => setModal('projects')}>{project?.title || '作品'}<ChevronDown size={12}/></button>
+        <button className="crumb-project" disabled={projectLocked} aria-haspopup="dialog" title="打开我的作品" onClick={openProjects}>{project?.title || '作品'}<ChevronDown size={12}/></button>
         {agentRunning ? <button className="top-status agent-status" onClick={() => navigate('agent')}><LoaderCircle size={14} className="spin"/>AI 正在创作</button>
           : <span className="top-status"><span className={'status-led' + (dirty ? ' unsaved' : '')}/>{dirty ? '有未保存的编辑' : project ? '已同步至本地' : '正在连接'}</span>}
-        {project && !agentRunning && <a className="button primary launch-stage" href={'/play/' + encodeURIComponent(project.id)}
+        {project && !projectLocked && <a className="button primary launch-stage" href={'/play/' + encodeURIComponent(project.id)}
           onClick={event => { if (!event.ctrlKey && !event.metaKey && !canLeave()) event.preventDefault() }}><MonitorPlay size={15}/>进入舞台</a>}
       </header>
       <main className="content">
         {error && !modal && <div className="notice" role="alert"><CircleAlert size={17}/>{error}<button onClick={project ? () => setError('') : load}>{project ? <X size={15}/> : '重试'}</button></div>}
+        {notice && <div className="notice project-transfer-result" role="status"><Check size={17}/>{notice}<button aria-label="关闭导入提示" onClick={() => setNotice('')}><X size={15}/></button></div>}
         {project ? <>
           <div hidden={view !== 'agent'}>
             <AgentStudio key={project.id} project={project} modelConnected={modelConnected}
@@ -130,7 +153,7 @@ export default function App({ projectId }: { projectId?: string }) {
               onRunningChange={setAgentRunning} onOpenModelSettings={() => setModal('settings')}/>
           </div>
           {view !== 'agent' && <fieldset className="studio-controls" disabled={agentRunning}>
-            <Studio key={project.id + view + agentRevision} project={project} onProject={applyProject} onDirtyChange={setDirty}
+            <Studio key={project.id + view + agentRevision} project={project} onProject={applyProject} onDirtyChange={setDirty} onBusyChange={setStudioBusy}
               initialTab={view} modelConnected={modelConnected} onOpenModelSettings={() => setModal('settings')}/>
           </fieldset>}
         </>
@@ -138,15 +161,17 @@ export default function App({ projectId }: { projectId?: string }) {
       </main>
     </div>
     {modal === 'settings' && <Settings onClose={() => setModal(null)} onSaved={setSettings}/>}
-    {modal === 'projects' && <Dialog title="我的作品" close={() => setModal(null)}>
-      <div className="project-list">{projects.map(item => <button disabled={busy} key={item.id} onClick={() => switchProject(item.id)}>
-        <FolderOpen size={19}/><strong>{item.title}</strong>{item.id === project?.id && <Check size={17}/>}
+    {modal === 'projects' && <Dialog title="我的作品" closeDisabled={dialogBusy} close={() => setModal(null)}>
+      <div className="project-list">{projects.map(item => <button disabled={dialogBusy} key={item.id} onClick={() => switchProject(item.id)} aria-current={item.id === project?.id ? 'true' : undefined}>
+        <FolderOpen size={19}/><strong>{item.title}</strong>{(titleCounts.get(item.title) ?? 0) > 1 && <code>#{item.id.slice(0, 8)}</code>}{item.id === project?.id && <Check size={17}/>}
       </button>)}</div>
       <form className="create-project" onSubmit={event => { event.preventDefault(); void switchProject() }}>
-        <label htmlFor="new-title">新建作品</label><div><input autoComplete="off" id="new-title" value={title} placeholder="输入作品名称" onChange={e => setTitle(e.target.value)}/>
-        <button className="button primary" disabled={!title.trim() || busy}><Plus size={16}/>创建</button></div>
+        <label htmlFor="new-title">新建作品</label><div><input autoComplete="off" id="new-title" value={title} placeholder="输入作品名称" disabled={dialogBusy} onChange={e => setTitle(e.target.value)}/>
+        <button className="button primary" disabled={!title.trim() || dialogBusy}><Plus size={16}/>创建</button></div>
       </form>
       {error && <p role="alert" className="notice">{error}</p>}
+      <ProjectTransfer project={project} dirty={dirty} disabled={busy || projectLocked} canLeave={canLeave}
+        onBusyChange={setTransferBusy} onImported={next => activate(next, true)}/>
     </Dialog>}
   </div>
 }
