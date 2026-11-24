@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import type { Choice, Scene } from '@galgame/shared'
 import { buildStoryMap } from '../../web/src/story-map-data'
+import { layoutStoryMap } from '../../web/src/story-map-layout'
 
 function scene(id: string, choices: Choice[] = []): Scene {
   return { id, title: id, location: '', summary: '', backgroundUrl: '', backgroundPrompt: '', dialogue: [], choices }
@@ -66,4 +67,13 @@ test('an invalid entry selection falls back to the first scene and an empty proj
   const map = buildStoryMap([scene('first'), scene('second', [{ text: '试试' }])], 'deleted')
   expect(map.startId).toBe('first')
   expect(map.nodes.map(({ reachable, dynamicFallback }) => [reachable, dynamicFallback])).toEqual([[true, true], [false, false]])
+})
+
+test('crossing branches between adjacent ranks keep their choice badges distinguishable', () => {
+  const fork = (id: string, targets: string[]) => scene(id, targets.map(target => ({ text: target, targetSceneId: target })))
+  const graph = buildStoryMap([fork('start', ['a', 'b']), fork('a', ['c', 'd']), fork('b', ['c', 'd']), scene('c'), scene('d')])
+  const { edges } = layoutStoryMap(graph)
+  const first = edges.find(edge => edge.from === 'a' && edge.to === 'd')!.badge
+  const second = edges.find(edge => edge.from === 'b' && edge.to === 'c')!.badge
+  expect(Math.max(Math.abs(first.x - second.x), Math.abs(first.y - second.y))).toBeGreaterThanOrEqual(16)
 })

@@ -1,18 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { BookOpen, BookOpenText, Check, ChevronDown, ChevronRight, ChevronsUpDown, CircleAlert, Clapperboard, FolderOpen, Images, LoaderCircle, Menu, MonitorPlay, PanelLeftClose, Plus, Settings2, Sparkles, UsersRound, Workflow, X } from 'lucide-react'
+import { BookOpen, BookOpenText, Check, ChevronDown, ChevronRight, ChevronsUpDown, CircleAlert, Clapperboard, FolderOpen, GitFork, Images, LoaderCircle, Menu, MonitorPlay, PanelLeftClose, Plus, Settings2, Sparkles, UsersRound, Workflow, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Project, ProjectSummary, Settings as ModelSettings } from '@galgame/shared'
 import Studio from './Studio'
+import StoryMap from './StoryMap'
 import AgentStudio from './AgentStudio'
 import Settings from './Settings'
 import Dialog from './Dialog'
 import ProjectTransfer from './ProjectTransfer'
 import { api } from './api'
 
-type View = 'project' | 'agent' | 'characters' | 'lore' | 'scenes'
+type View = 'project' | 'agent' | 'map' | 'characters' | 'lore' | 'scenes'
 const links: { id: View; title: string; icon: LucideIcon }[] = [
   { id: 'project', title: '剧本工坊', icon: Clapperboard },
   { id: 'agent', title: 'AI 多步创作', icon: Sparkles },
+  { id: 'map', title: '剧情路线图', icon: GitFork },
   { id: 'characters', title: '角色卡', icon: UsersRound },
   { id: 'lore', title: '世界书', icon: BookOpenText },
   { id: 'scenes', title: '场景库', icon: Images },
@@ -23,6 +25,9 @@ export default function App({ projectId }: { projectId?: string }) {
   const activeId = useRef('')
   const [projects, setProjects] = useState<ProjectSummary[]>([])
   const [view, setView] = useState<View>('project')
+  const [mapStart, setMapStart] = useState<string>()
+  const [mapScene, setMapScene] = useState<string | null>(null)
+  const [choiceToEdit, setChoiceToEdit] = useState<number>()
   const [settings, setSettings] = useState<ModelSettings | null>(null)
   const [modal, setModal] = useState<'projects' | 'settings' | null>(null)
   const [title, setTitle] = useState('')
@@ -70,8 +75,21 @@ export default function App({ projectId }: { projectId?: string }) {
     return !dirty || window.confirm('离开后会丢弃尚未保存的编辑，继续吗？')
   }
   function navigate(next: View) {
-    if (studioBusy && view !== next) return
-    if (view === next || canLeave()) showView(next)
+    if (view !== next && (studioBusy || !canLeave())) return
+    if (view !== next) setChoiceToEdit(undefined)
+    showView(next)
+  }
+  function openScene(id?: string, choiceIndex?: number) {
+    if (projectLocked || !canLeave()) return
+    setMapScene(id ?? null)
+    setChoiceToEdit(choiceIndex)
+    showView('scenes')
+  }
+  function openMap(id?: string) {
+    if (studioBusy || !canLeave()) return
+    setMapScene(id ?? null)
+    setChoiceToEdit(undefined)
+    showView('map')
   }
   function openProjects() {
     if (projectLocked) return
@@ -85,6 +103,9 @@ export default function App({ projectId }: { projectId?: string }) {
     localStorage.setItem('luma-project', next.id)
     window.history.replaceState(null, '', '/studio/' + encodeURIComponent(next.id))
     setTitle('')
+    setMapScene(null)
+    setMapStart(undefined)
+    setChoiceToEdit(undefined)
     setModal(null)
     setError('')
     setNotice(imported ? '已导入并打开新作品「' + next.title + '」。' : '')
@@ -124,9 +145,9 @@ export default function App({ projectId }: { projectId?: string }) {
       </button>
       <nav aria-label="主导航">
         <div className="nav-label">工作空间</div>
-        {links.slice(0, 2).map(renderLink)}
+        {links.slice(0, 3).map(renderLink)}
         <div className="nav-label assets-label">素材管理</div>
-        {links.slice(2).map(renderLink)}
+        {links.slice(3).map(renderLink)}
       </nav>
       <div className="rail-bottom">
         <button className="nav-link settings-link" onClick={() => { setModal('settings'); setMenu(false) }}><Settings2 size={18}/>模型设置</button>
@@ -152,9 +173,12 @@ export default function App({ projectId }: { projectId?: string }) {
               onProject={next => { applyProject(next); setAgentRevision(revision => revision + 1) }}
               onRunningChange={setAgentRunning} onOpenModelSettings={() => setModal('settings')}/>
           </div>
-          {view !== 'agent' && <fieldset className="studio-controls" disabled={agentRunning}>
+          {view === 'map' && <StoryMap key={project.id} project={project} startId={mapStart} onStart={setMapStart}
+            selectedId={mapScene} onSelect={setMapScene} onEdit={openScene} editDisabled={projectLocked}/>}
+          {view !== 'agent' && view !== 'map' && <fieldset className="studio-controls" disabled={agentRunning}>
             <Studio key={project.id + view + agentRevision} project={project} onProject={applyProject} onDirtyChange={setDirty} onBusyChange={setStudioBusy}
-              initialTab={view} modelConnected={modelConnected} onOpenModelSettings={() => setModal('settings')}/>
+              initialTab={view} initialItemId={view === 'scenes' ? mapScene ?? undefined : undefined}
+              initialChoiceIndex={choiceToEdit} onOpenMap={openMap} modelConnected={modelConnected} onOpenModelSettings={() => setModal('settings')}/>
           </fieldset>}
         </>
           : !error && <div className="empty-player"><LoaderCircle className="spin"/>正在打开工作空间…</div>}

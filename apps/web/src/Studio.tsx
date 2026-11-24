@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, BookOpen, Clapperboard, FileText, Image as ImageIcon, Plus, Save, Sparkles, Trash2, Upload, UsersRound, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, BookOpen, Clapperboard, FileText, GitFork, Image as ImageIcon, Plus, Save, Sparkles, Trash2, Upload, UsersRound, X } from 'lucide-react'
 import { DEFAULT_TIME_SETTINGS, getGameTime, getSceneCastIds, validateDialogueBoxBackground, type AIKind, type Character, type Dialogue, type DialogueBoxBackground, type GamePhase, type ItemKind, type Live2DCatalog, type LoreEntry, type Project, type Scene, type StagePlacement } from '@galgame/shared'
 import { api } from './api'
 import './studio.css'
@@ -17,6 +17,8 @@ type Props = {
   project: Project
   onProject: (project: Project) => void
   initialTab?: StudioTab; initialItemId?: string
+  initialChoiceIndex?: number
+  onOpenMap: (sceneId?: string) => void
   onDirtyChange?: (dirty: boolean) => void
   onBusyChange?: (busy: boolean) => void
   modelConnected: boolean
@@ -252,7 +254,9 @@ function CastFields({ item, set, characters }: { item: Scene; set: (item: Scene)
   </Subsection>
 }
 
-function SceneFields({ item, set, project, onDialogueAI, extra }: { item: Scene; set: (item: Scene) => void; project: Project; onDialogueAI: () => void; extra: ArtActions }) {
+function SceneFields({ item, set, project, onDialogueAI, extra, focusChoice }: { item: Scene; set: (item: Scene) => void; project: Project; onDialogueAI: () => void; extra: ArtActions; focusChoice?: number }) {
+  const targetField = useRef<HTMLSelectElement>(null)
+  useEffect(() => { targetField.current?.focus() }, [focusChoice])
   const updateLine = (index: number, patch: Partial<Dialogue>) =>
     set({ ...item, dialogue: item.dialogue.map((line, i) => i === index ? { ...line, ...patch } : line) })
   function bindLine(index: number, value: string) {
@@ -307,7 +311,8 @@ function SceneFields({ item, set, project, onDialogueAI, extra }: { item: Scene;
       {item.ending && <p className="edit-hint story-variable-hint">下列选项在切回普通场景后生效。</p>}
       {item.choices.map((choice, index) => <div className="edit-choice" key={index}>
         <input value={choice.text} aria-label={`选项 ${index + 1}`} placeholder="玩家可以选择的行动" onChange={event => set({ ...item, choices: item.choices.map((entry, i) => i === index ? { ...entry, text: event.target.value } : entry) })} />
-        <select value={choice.targetSceneId ?? ''} aria-label={`选项 ${index + 1} 的目标场景`} onChange={event => set({ ...item, choices: item.choices.map((entry, i) => i === index ? { ...entry, targetSceneId: event.target.value || undefined } : entry) })}>
+        <select ref={focusChoice === index ? targetField : undefined} value={choice.targetSceneId ?? ''} aria-label={`选项 ${index + 1} 的目标场景`} onChange={event => set({ ...item, choices: item.choices.map((entry, i) => i === index ? { ...entry, targetSceneId: event.target.value || undefined } : entry) })}>
+          {choice.targetSceneId && !project.scenes.some(scene => scene.id === choice.targetSceneId) && <option disabled value={choice.targetSceneId}>目标场景不存在 · {choice.targetSceneId}</option>}
           <option value="">自由续写</option>{project.scenes.map(scene => <option key={scene.id} value={scene.id}>{scene.title}{scene.ending ? ' · 结局' : ''}</option>)}
         </select>
         <button type="button" title="删除选项" aria-label="删除选项" className="edit-icon" onClick={() => set({ ...item, choices: item.choices.filter((_, i) => i !== index) })}><X size={14} /></button>
@@ -322,7 +327,7 @@ function SceneFields({ item, set, project, onDialogueAI, extra }: { item: Scene;
 
 function itemName(draft: Draft) { return draft.kind === 'characters' ? draft.item.name : draft.item.title }
 
-export default function Studio({ project, onProject, initialItemId, initialTab: tab = 'project', onDirtyChange, onBusyChange, modelConnected, onOpenModelSettings }: Props) {
+export default function Studio({ project, onProject, initialItemId, initialChoiceIndex, onOpenMap, initialTab: tab = 'project', onDirtyChange, onBusyChange, modelConnected, onOpenModelSettings }: Props) {
   const [draft, setDraft] = useState<Draft | null>(() => readDraft(project, tab, initialItemId))
   const [dirty, setDirty] = useState(false)
   const [busy, setBusy] = useState('')
@@ -534,6 +539,7 @@ export default function Studio({ project, onProject, initialItemId, initialTab: 
   return <div className="studio">
     <fieldset className="studio-controls" disabled={Boolean(busy)}>
       <div className="studio-heading"><h1>{pageTitles[tab]}</h1><div className="edit-actions">
+        {tab === 'scenes' && <button type="button" className="edit-btn" onClick={() => onOpenMap(itemId)}><GitFork size={15}/>剧情路线图</button>}
         <input type="file" accept=".json,.png,application/json,image/png" hidden ref={file} onChange={importFile} />
         <button type="button" className="edit-btn" onClick={() => { if (allowLeave()) file.current?.click() }}><Upload size={15} />导入 SillyTavern 文件</button>
       </div></div>
@@ -585,7 +591,7 @@ export default function Studio({ project, onProject, initialItemId, initialTab: 
             </div>}
             {draft.kind === 'characters' && <CharacterFields key={draft.item.id} models={{ upload: uploadModel, read: readCatalog }} item={draft.item} set={item => change({ ...draft, item })} extra={{ onAI: () => showAI('portrait'), onGenerate: () => renderImage('portrait'), onUpload: uploadArt }} />}
             {draft.kind === 'lore' && <LoreFields key={revision} item={draft.item} set={item => change({ ...draft, item })} />}
-            {draft.kind === 'scenes' && <SceneFields key={draft.item.id} item={draft.item} set={item => change({ ...draft, item })} project={project} onDialogueAI={() => showAI('dialogue')} extra={{ onAI: () => showAI('background'), onGenerate: () => renderImage('background'), onUpload: uploadArt }} />}
+            {draft.kind === 'scenes' && <SceneFields key={draft.item.id} item={draft.item} set={item => change({ ...draft, item })} project={project} onDialogueAI={() => showAI('dialogue')} focusChoice={draft.item.id === initialItemId ? initialChoiceIndex : undefined} extra={{ onAI: () => showAI('background'), onGenerate: () => renderImage('background'), onUpload: uploadArt }} />}
             <div className="edit-footer">
               <div>{tab !== 'project' && existing && <button type="button" className="edit-btn danger" onClick={remove}><Trash2 size={14} />删除{names[tab]}</button>}</div>
               <div className="edit-actions">{dirty && <span className="edit-dirty">尚未保存</span>}

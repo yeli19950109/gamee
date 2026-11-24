@@ -1,0 +1,68 @@
+.story-canvas {
+  position: relative; display: flex; flex-direction: column; width: 100%; height: clamp(410px,62vh,650px); min-width: 0;
+  overflow: hidden; border: 1px solid #393643; border-radius: 13px; background: #191920; color: #eeeaf4;
+}
+.story-canvas-view {
+  position: relative; min-height: 0; flex: 1; overflow: hidden; overflow: clip; isolation: isolate; touch-action: none; user-select: none; cursor: grab;
+  background-color: #191920; background-image: radial-gradient(#403b4b9e .85px,transparent 1px); background-size: 18px 18px;
+}
+.story-canvas-view:focus-visible { outline: 2px solid #a58abf; outline-offset: -3px; }
+.story-canvas-view[data-panning="true"], .story-canvas-view[data-panning="true"] * { cursor: grabbing; }
+.story-canvas-world { position: absolute; top: 0; left: 0; transform-origin: top left; }
+.story-canvas-wires { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.story-canvas-wire { cursor: pointer; }
+.story-canvas-line { fill: none; stroke: var(--wire-color); stroke-width: 1.65; pointer-events: stroke; }
+.story-canvas-wire:not([data-relation="other"]) .story-canvas-line { stroke-width: 2.2; }
+.story-canvas-wire[data-guarded="true"] .story-canvas-line { stroke-dasharray: 5 4; }
+.story-canvas-wire[data-dormant="true"] .story-canvas-line { stroke-dasharray: 2 5; opacity: .65; }
+.story-canvas-hit { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; }
+.story-canvas-wire-label { pointer-events: all; }
+.story-canvas-wire-label rect { fill: #25232e; stroke: var(--wire-color); stroke-width: 1; }
+.story-canvas-wire-label text { fill: #e9e1f0; font: 600 10px/1 ui-monospace,monospace; }
+.story-canvas-wire[data-relation="out"] .story-canvas-wire-label rect { fill: #412f54; }
+.story-canvas-wire[data-relation="in"] .story-canvas-wire-label rect { fill: #25423d; }
+.story-canvas-wire:hover .story-canvas-line { stroke-width: 3; }
+.story-canvas-divider { position: absolute; left: 20px; right: 20px; display: flex; align-items: center; gap: 10px; font-size: 12px; color: #c1b5c9; }
+.story-canvas-divider::after { content: ""; flex: 1; border-top: 1px dashed #675c72; }
+.story-canvas .story-canvas-node {
+  position: absolute; display: flex; flex-direction: column; align-items: stretch; gap: 0; text-align: start; padding: 0; overflow: hidden;
+  border: 1px solid #5d5669; border-radius: 10px; background: #282630; color: #f3eff6;
+  box-shadow: 0 4px 13px #0a09142e;
+}
+.story-canvas .story-canvas-node[aria-pressed="true"] { border-color: #ceb2ff; box-shadow: 0 0 0 2px #ba8ffa58,0 5px 16px #0b081f59; background: #302a3c; }
+.story-canvas .story-canvas-node[data-reachable="false"] { border-style: dashed; }
+.story-canvas .story-canvas-node:hover { border-color: #c3b0d3; }
+.story-canvas .story-canvas-node:focus-visible { outline: 2px solid #f0e4ff; outline-offset: 3px; }
+.story-canvas-cover { height: 37px; flex: none; display: grid; place-items: center; position: relative; overflow: hidden; color: #b8a6cc; background: linear-gradient(125deg,#453b55,#332f43); }
+.story-canvas-cover > img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 43%; }
+.story-canvas-cover::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(180deg,#100e1a20,transparent 48%,#1a15282e); }
+.story-canvas-tags { z-index: 1; position: absolute; inset: 5px 6px auto; display: flex; gap: 4px; }
+.story-canvas-tags small { display: inline-flex; align-items: center; gap: 3px; border-radius: 4px; padding: 1px 5px; font-size: 10px; font-weight: 560; line-height: 1.5; }
+.story-canvas-tags .is-start { background: #1b473feb; color: #c5f9dc; }
+.story-canvas-tags .is-ending { background: #4a3748ed; color: #ffe2bc; }
+.story-canvas-tags .is-detached { background: #423f4ced; color: #e1d9eb; }
+.story-canvas-card-body { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; gap: 3px; padding: 4px 10px 5px; }
+.story-canvas-card-body > strong { font: inherit; font-size: 14px; font-weight: 620; line-height: 1.24; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.story-canvas-meta { display: flex; flex: none; align-items: center; gap: 5px; color: #c1b9cb; line-height: 1.2; font-size: 11px; white-space: nowrap; }
+.story-canvas-meta > svg { flex: none; }
+.story-canvas-meta > span { overflow: hidden; text-overflow: ellipsis; }
+.story-canvas-missing { color: #e4b17e; }
+.story-canvas-tools { position: absolute; top: 10px; right: 10px; z-index: 2; display: flex; align-items: center; gap: 1px; padding: 3px; border: 1px solid #50495a; border-radius: 8px; background: #24212bef; box-shadow: 0 3px 12px #100d192f; }
+.story-canvas-tools button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 27px; min-width: 28px; padding: 3px; border: none; border-radius: 5px; color: #e5dcef; background: transparent; }
+.story-canvas-tools button:hover:not(:disabled) { background: #413949; }
+.story-canvas-tools output { min-width: 36px; color: #ded6e8; font: 11px ui-monospace,monospace; text-align: center; }
+.story-canvas-tools .story-canvas-fit { margin-left: 3px; padding-inline: 7px; font-size: 12px; }
+.story-canvas-legend { display: flex; flex: none; align-items: center; gap: 13px; padding: 8px 12px; min-height: 33px; flex-wrap: wrap; border-top: 1px solid #383340; color: #bfb6ca; background: #202027; font-size: 11px; line-height: 1.4; }
+.story-canvas-legend > span { display: inline-flex; gap: 5px; align-items: center; }
+.story-canvas-legend i { width: 16px; border-top: 2px solid; }
+.story-canvas-legend .is-out { color: #c09bf5; }
+.story-canvas-legend .is-in { color: #75c3ad; }
+.story-canvas-legend .is-guarded { color: #a5a0ae; border-top-style: dashed; }
+.story-canvas-legend small { margin-left: auto; font-size: inherit; }
+@media (max-width: 620px) {
+  .story-canvas { height: clamp(330px,52dvh,500px); }
+  .story-canvas-legend { gap: 5px 12px; padding: 6px 9px; }
+  .story-canvas-legend small { display: none; }
+  .story-canvas-tools { top: 6px; right: 6px; }
+  .story-canvas-tools button { min-width: 31px; height: 30px; }
+}
