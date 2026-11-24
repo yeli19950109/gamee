@@ -1,0 +1,28 @@
+.story-variable-actions, .story-choice-rules summary > span { display: inline-flex; align-items: center; gap: 6px; }
+.story-variable-actions { flex-wrap: wrap; }
+.story-variable-hint, .scene-ending-editor p { margin: 0; }
+.story-variable-row, .story-rule-row { display: grid; align-items: end; gap: 8px; }
+.story-variable-row { grid-template-columns: minmax(0,2fr) minmax(90px,1fr) auto; }
+.story-variable-row .edit-icon, .story-rule-row .edit-icon { margin: 0 0 3px; }
+.scene-ending-editor { display: grid; gap: 10px; }
+.edit-fields .edit-choice { padding: 12px; border: 1px solid var(--edit-line); border-radius: 9px; background: #ffffff04; }
+.story-choice-rules { grid-column: 1 / -1; min-width: 0; }
+.story-choice-rules summary { width: fit-content; color: var(--edit-accent); cursor: pointer; font-size: 13px; }
+.story-choice-rules summary > span { vertical-align: middle; }
+.story-choice-rules summary small { color: var(--edit-muted); }
+.story-rule-body, .story-rule-group { display: grid; gap: 10px; min-width: 0; }
+.story-rule-body { margin-top: 10px; }
+.story-rule-body p { margin: 0; }
+.story-rule-group { padding: 10px 0 2px; border-top: 1px solid var(--edit-line); }
+.story-rule-group h4 { font-size: 13px; font-weight: 600; margin: 0; }
+.story-rule-group h4 small { display: inline-block; margin-left: 4px; color: var(--edit-muted); font-size: 11px; font-weight: 400; }
+.story-rule-group .edit-subhead .edit-btn { min-height: 28px; font-size: 12px; padding: 4px 8px; }
+.story-rule-row { grid-template-columns: minmax(90px,1.3fr) minmax(96px,1fr) minmax(78px,.85fr) auto; }
+.story-rule-row > .edit-field > span { font-size: 11px; color: var(--edit-muted); }
+.edit-choice .story-rule-visibility input { width: auto; }
+@media (max-width: 720px) {
+  .story-rule-row { grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; }
+  .story-rule-row > .edit-field:first-child { grid-column: 1 / span 2; }
+  .edit-choice .story-rule-row > .edit-icon { grid-column: 3; grid-row: 1; }
+  .edit-choice .story-rule-row :is(input,select) { grid-column: 1; grid-row: auto; }
+}

@@ -17,6 +17,7 @@ export default defineConfig({
       { text: '入门', items: [{ text: '快速开始', link: '/guide/getting-started' }] },
       { text: '创作', items: [
         { text: '工作台与剧情分支', link: '/guide/studio' },
+        { text: '剧情变量、条件分支与结局', link: '/guide/story-rules' },
         { text: '舞台演出与对白框', link: '/guide/staging' },
         { text: '模型与生图服务', link: '/guide/models' },
       ] },

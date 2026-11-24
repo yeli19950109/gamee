@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowLeft, ArrowUpRight, BookMarked, BookOpen, Check, ChevronLeft, ChevronRight, CircleAlert, Clock3, CornerDownLeft, Feather, GitBranch, LoaderCircle, MapPin, Maximize2, Menu, MessageCircle, Minimize2, Moon, Play, RefreshCw, RotateCcw, Smartphone, Sun, Sunrise, Sunset, Sparkles, X } from 'lucide-react'
-import { getCurrentMinutes, getGameTime, getPerformanceLines, getSceneCast, hasPerformanceOptions, resolveDialogueBoxStyle, type PhoneThreadResult, type Project, type Settings, type StagePreview } from '@galgame/shared'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { ArrowLeft, ArrowUpRight, BookMarked, BookOpen, Check, ChevronLeft, ChevronRight, CircleAlert, Clock3, CornerDownLeft, Feather, Flag, GitBranch, LoaderCircle, LockKeyhole, MapPin, Maximize2, Menu, MessageCircle, Minimize2, Moon, Play, RefreshCw, RotateCcw, Smartphone, Sun, Sunrise, Sunset, Sparkles, X } from 'lucide-react'
+import { getChoiceLockReason, getCurrentMinutes, getGameTime, getPerformanceLines, getPlayEnding, getSceneCast, hasPerformanceOptions, resolveDialogueBoxStyle, type PhoneThreadResult, type PlayArchive as ArchiveData, type PlayRestore, type Project, type Settings, type StagePreview } from '@galgame/shared'
 import { api } from './api'
 import Dialog from './Dialog'
 import DialogueBox from './DialogueBox'
@@ -49,6 +49,9 @@ export default function Player({ project, onProject, onPhoneChat, model, onOpenS
   const turn = preview?.turn ?? savedTurn
   const scene = preview?.scene ?? project.scenes.find(item => item.id === play?.sceneId) ?? project.scenes[0]
   const choices = preview?.choices ?? play?.choices
+  const visibleChoices = useMemo(() => (choices ?? []).map((choice, index) => ({
+    choice, index, reason: getChoiceLockReason(project, choice),
+  })).filter(({ choice, reason }) => !choice.hideWhenLocked || !reason), [project, choices])
   const title = preview?.projectTitle ?? project.title
   const active = Boolean(play && turn && scene)
   const lines = turn?.dialogue ?? []
@@ -59,13 +62,15 @@ export default function Player({ project, onProject, onPhoneChat, model, onOpenS
   const lineIndex = Math.max(0, Math.min(lastIndex, lines.length - 1))
   const savedLineIndex = Math.max(0, Math.min(lastIndex, (savedTurn?.dialogue.length ?? 0) - 1))
   const line = lines[lineIndex]
+  const ending = preview ? preview.ending : getPlayEnding(project)
+  const atEnding = !!ending && lineIndex >= lines.length - 1
   const dialogueStyle = preview?.dialogueBoxStyle ?? resolveDialogueBoxStyle(project.dialogueBox, project.characters, line)
   const time = getGameTime(preview?.turn.timeMinutes ?? getCurrentMinutes(project))
   const PhaseIcon = phaseIcons[time.phase]
 
   const [panel, setPanel] = useState<Panel | null>(null)
   const [archiveBack, setArchiveBack] = useState<'choices' | 'journal' | null>(null)
-  const [busy, setBusy] = useState<Action | null>(null)
+  const [busy, setBusy] = useState<Action | 'backtrack' | null>(null)
   const pending = useRef(false)
   const [error, setError] = useState('')
   const [input, setInput] = useState('')
@@ -106,6 +111,7 @@ export default function Player({ project, onProject, onPhoneChat, model, onOpenS
   const canFullscreen = typeof document !== 'undefined' && document.fullscreenEnabled
 
   const open = useCallback((next: Panel) => {
+    if (next === 'choices' && ending) return
     setError('')
     if (next === 'saves' || next === 'route') {
       setArchiveBack(panel === 'choices' || panel === 'journal' ? panel : null)
@@ -113,7 +119,7 @@ export default function Player({ project, onProject, onPhoneChat, model, onOpenS
     if (next === 'time') { setDay(String(time.day)); setClock(time.clock) }
     if (next === 'restart') setStartScene(scene?.id ?? '')
     setPanel(next)
-  }, [panel, time.day, time.clock, scene?.id])
+  }, [ending, panel, time.day, time.clock, scene?.id])
 
   const setLine = useCallback((index: number, key = turnKey) => {
     const value = { key, index }
@@ -127,16 +133,45 @@ export default function Player({ project, onProject, onPhoneChat, model, onOpenS
     setInput('')
     setError('')
     onProject(next)
-    setPanel(reopenChoices ? 'choices' : null)
+    setPanel(reopenChoices && !getPlayEnding(next) ? 'choices' : null)
+  }
+
+  async function backtrack() {
+    if (pending.current || !play) return
+    pending.current = true
+    setBusy('backtrack')
+    setError('')
+    const base = '/projects/' + encodeURIComponent(project.id) + '/play'
+    try {
+      const archive = await api<ArchiveData>(base + '/archive')
+      const nodes = new Map(archive.nodes.map(node => [node.id, node]))
+      let node = archive.anchorId ? nodes.get(archive.anchorId) : undefined
+      // A manual save in the ending is newer than the decision that led there.
+      while (node && node.turnNumber >= play.history.length) node = node.parentId ? nodes.get(node.parentId) : undefined
+      if (!node) { setError('此进度没有保留结局前的分歧点，可读取其他存档或重新开始。'); return }
+      const result = await api<PlayRestore>(base + '/route/' + encodeURIComponent(node.id) + '/restore', 'POST', {
+        lineIndex: savedLineIndex, sessionId: play.sessionId ?? '',
+      })
+      resumeAt(result.project, result.lineIndex, true)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    } finally { pending.current = false; setBusy(null) }
   }
 
   const act = useCallback(async (action: Action, body?: Record<string, unknown>) => {
-    if (pending.current) return
+    if (pending.current || (ending && (action === 'advance' || action === 'choices'))) return
+    if (action === 'advance') {
+      const selected = typeof body?.choiceIndex === 'number' ? choices?.[body.choiceIndex] : (
+        choices?.find(choice => choice.text === body?.input) ?? scene?.choices.find(choice => choice.text.trim() === body?.input && getChoiceLockReason(project, choice))
+      )
+      const reason = selected && getChoiceLockReason(project, selected)
+      if (reason) { setError(selected.hideWhenLocked ? '这个行动当前不可选。' : reason); return }
+    }
     pending.current = true
     setBusy(action)
     setError('')
     try {
-      const payload = { ...body, lineIndex: savedLineIndex, sessionId: play?.sessionId ?? '' }
+      const payload = { ...body, ...(action === 'advance' && { turnNumber: play?.history.length }), lineIndex: savedLineIndex, sessionId: play?.sessionId ?? '' }
       const next = await api<Project>(`/projects/${project.id}/play/${action}`, 'POST', payload)
       if (action === 'start' || action === 'advance') {
         localStorage.removeItem(positionKey)
@@ -151,7 +186,7 @@ export default function Player({ project, onProject, onPhoneChat, model, onOpenS
       pending.current = false
       setBusy(null)
     }
-  }, [project.id, play?.sessionId, savedLineIndex, onProject, positionKey])
+  }, [project, choices, scene, ending, play, savedLineIndex, onProject, positionKey])
 
   useEffect(() => {
     const update = () => setFullscreen(Boolean(document.fullscreenElement))
@@ -179,8 +214,8 @@ export default function Player({ project, onProject, onPhoneChat, model, onOpenS
       const key = event.key.toLowerCase()
       if (panel === 'choices') {
         const choiceIndex = /^[a-z]$/.test(key) ? key.charCodeAt(0) - 97 : -1
-        const selected = choices?.[choiceIndex]
-        if (selected) { event.preventDefault(); void act('advance', { input: selected.text, choiceIndex }) }
+        const selected = visibleChoices.find(entry => entry.index === choiceIndex)
+        if (selected) { event.preventDefault(); void act('advance', { input: selected.choice.text, choiceIndex }) }
         return
       }
       if (panel || document.querySelector('dialog[open], [role="dialog"]')) return
@@ -193,7 +228,7 @@ export default function Player({ project, onProject, onPhoneChat, model, onOpenS
         case 'arrowright': case ' ': case 'enter':
           event.preventDefault()
           if (lineIndex < lines.length - 1) setLine(lineIndex + 1)
-          else open('choices')
+          else if (!ending) open('choices')
           break
         case 'j': open('journal'); break
         case 't': open('chat'); break
@@ -203,7 +238,7 @@ export default function Player({ project, onProject, onPhoneChat, model, onOpenS
     }
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  }, [active, act, busy, choices, lines.length, lineIndex, open, panel, setLine])
+  }, [active, act, busy, visibleChoices, ending, lines.length, lineIndex, open, panel, setLine])
 
   function changeTime(event: FormEvent) {
     event.preventDefault()
@@ -253,8 +288,20 @@ export default function Player({ project, onProject, onPhoneChat, model, onOpenS
           <button className="vn-text-tool" title="剧情日记（J）" disabled={!!busy} onClick={() => open('journal')}><BookOpen size={15} />日记</button>
           <button className="vn-text-tool" title="存档与读档（S）" disabled={!!busy} onClick={() => open('saves')}><BookMarked size={15} />存档</button>
           <button className="vn-text-tool" title="AI 对话（T）" disabled={!!busy} onClick={() => open('chat')}><MessageCircle size={15} />AI 对话</button>
-          <button className="vn-act" disabled={!!busy} onClick={() => open('choices')}>选择行动<ArrowUpRight size={16} /></button>
+          {ending ? !atEnding && <button className="vn-act" disabled={!!busy} onClick={() => setLine(lineIndex + 1)}>继续阅读<ChevronRight size={16} /></button>
+            : <button className="vn-act" disabled={!!busy} onClick={() => open('choices')}>选择行动<ArrowUpRight size={16} /></button>}
         </DialogueBox>
+        {atEnding && ending && <section className="vn-ending" aria-label="故事结局">
+          <div><span className="vn-ending-label"><Flag size={13} />达成结局</span><h2>{ending.title}</h2></div>
+          <div className="vn-ending-actions">
+            {play && play.history.length > 1 && <button className="vn-ending-back" disabled={!!busy} onClick={backtrack}>
+              {busy === 'backtrack' ? <LoaderCircle size={15} className="spin" /> : <GitBranch size={15} />}回到分歧点</button>}
+            <button className="vn-act" disabled={!!busy || !project.scenes.length} onClick={() => {
+              open('restart')
+              setStartScene(project.scenes[0]?.id ?? '')
+            }}><RotateCcw size={14} />重新开始</button>
+          </div>
+        </section>}
       </section> : <section className="vn-intro">
         <h2>{project.scenes.length ? '开始故事' : '作品中还没有场景'}</h2>
         {project.scenes.length ? <>
@@ -264,15 +311,22 @@ export default function Player({ project, onProject, onPhoneChat, model, onOpenS
       </section>}
     </div>
 
-    {panel === 'choices' && play && <Dialog title="选择行动" close={() => setPanel(null)}>
+    {panel === 'choices' && play && !ending && <Dialog title="选择行动" close={() => setPanel(null)}>
       <div className="vn-choice-head">
         <span><GitBranch size={15} />{turn?.title}</span>
         <button className="vn-modal-tool vn-choice-save" disabled={!!busy} onClick={() => open('saves')}><BookMarked size={14}/>存档</button>
         <button className="vn-modal-tool" disabled={!!busy} onClick={() => act('choices')}><RefreshCw size={14} className={busy === 'choices' ? 'spin' : ''} />{busy === 'choices' ? '抽取中…' : '重新抽取'}</button>
       </div>
-      <div className="vn-choices">{choices?.map((choice, i) => <button key={i} disabled={!!busy} onClick={() => act('advance', { input: choice.text, choiceIndex: i })}>
-        <kbd>{i < 26 ? String.fromCharCode(65 + i) : i + 1}</kbd><span>{choice.text}</span><ChevronRight size={15} />
-      </button>)}</div>
+      <div className="vn-choices">{visibleChoices.map(({ choice, index, reason }) =>
+        <button key={index} disabled={!!busy || !!reason} data-locked={!!reason} onClick={() => act('advance', { input: choice.text, choiceIndex: index })}>
+          <kbd>{index < 26 ? String.fromCharCode(65 + index) : index + 1}</kbd><span>{choice.text}{reason && <small className="vn-choice-reason">{reason}</small>}</span>
+          {reason ? <LockKeyhole size={15} /> : <ChevronRight size={15} />}
+        </button>
+      )}</div>
+      {!visibleChoices.some(entry => !entry.reason) && <div className="vn-no-choices">
+        <span>当前没有已解锁的选项。</span>
+        {play.history.length > 1 && <button type="button" className="vn-modal-tool" disabled={!!busy} onClick={() => open('route')}><GitBranch size={14} />查看分支与回溯</button>}
+      </div>}
       <form className="vn-custom" onSubmit={event => { event.preventDefault(); if (input.trim()) void act('advance', { input: input.trim() }) }}>
         <Feather size={16} /><input aria-label="自定义行动" placeholder="写下你的自定义行动…" value={input} disabled={!!busy} onChange={event => setInput(event.target.value)} />
         <button type="submit" title="提交行动" aria-label="提交行动" disabled={!!busy || !input.trim()}><CornerDownLeft size={16} /></button>

@@ -6,6 +6,7 @@ import './studio.css'
 
 import { Field, ImageField, type UploadArt } from './StudioFields'
 import CharacterLooks, { type ModelActions } from './CharacterLooks'
+import { ChoiceRules, VariableEditor } from './StoryRulesEditor'
 import DialogueBoxEditor from './DialogueBoxEditor'
 import PerformanceEditor from './PerformanceEditor'
 import StagePlacementEditor, { hasStagePlacement } from './StagePlacementEditor'
@@ -22,7 +23,7 @@ type Props = {
   onOpenModelSettings: () => void
 }
 type Draft =
-  | { kind: 'project'; item: Pick<Project, 'title' | 'synopsis' | 'worldview' | 'dialogueBox'> & { startTime: string; minutesPerTurn: string } }
+  | { kind: 'project'; item: Pick<Project, 'title' | 'synopsis' | 'worldview' | 'dialogueBox' | 'variables'> & { startTime: string; minutesPerTurn: string } }
   | { kind: 'characters'; item: Character }
   | { kind: 'lore'; item: LoreEntry }
   | { kind: 'scenes'; item: Scene }
@@ -55,7 +56,7 @@ function readDraft(project: Project, tab: StudioTab, id?: string): Draft | null 
   if (tab === 'project') {
     const settings = project.timeSettings ?? DEFAULT_TIME_SETTINGS
     return { kind: tab, item: {
-      title: project.title, synopsis: project.synopsis, worldview: project.worldview, dialogueBox: project.dialogueBox,
+      title: project.title, synopsis: project.synopsis, worldview: project.worldview, dialogueBox: project.dialogueBox, variables: project.variables,
       startTime: getGameTime(settings.startMinutes).clock, minutesPerTurn: String(settings.minutesPerTurn),
     } }
   }
@@ -266,6 +267,11 @@ function SceneFields({ item, set, project, onDialogueAI, extra }: { item: Scene;
       <Field label="地点" value={item.location} onChange={location => set({ ...item, location })} />
     </div>
     <Field label="场景梗概" rows={3} value={item.summary} onChange={summary => set({ ...item, summary })} />
+    <div className="scene-ending-editor">
+      <label className="edit-checkbox"><input type="checkbox" checked={!!item.ending} onChange={event => set({ ...item, ending: event.target.checked ? { title: item.title } : undefined })} />设为结局场景</label>
+      {item.ending && <><Field label="结局名称" value={item.ending.title} onChange={title => set({ ...item, ending: { title } })} />
+        <p className="edit-hint">最后一句对白显示这个结局，并提供回到分歧点和重新开始的入口。</p></>}
+    </div>
     <SceneArt item={item} set={set} extra={extra} />
     <CastFields item={item} set={set} characters={project.characters} />
     <Subsection title="场景对话" action={<AIButton label="AI 编写对话" onClick={onDialogueAI} />}>
@@ -297,16 +303,20 @@ function SceneFields({ item, set, project, onDialogueAI, extra }: { item: Scene;
       </div>)}
       <div><button type="button" className="edit-btn" onClick={() => set({ ...item, dialogue: [...item.dialogue, { speaker: '旁白', text: '' }] })}><Plus size={14} />添加台词</button></div>
     </Subsection>
-    <Subsection title="分支选项">
+    {(!item.ending || item.choices.length > 0) && <Subsection title="分支选项">
+      {item.ending && <p className="edit-hint story-variable-hint">下列选项在切回普通场景后生效。</p>}
       {item.choices.map((choice, index) => <div className="edit-choice" key={index}>
         <input value={choice.text} aria-label={`选项 ${index + 1}`} placeholder="玩家可以选择的行动" onChange={event => set({ ...item, choices: item.choices.map((entry, i) => i === index ? { ...entry, text: event.target.value } : entry) })} />
         <select value={choice.targetSceneId ?? ''} aria-label={`选项 ${index + 1} 的目标场景`} onChange={event => set({ ...item, choices: item.choices.map((entry, i) => i === index ? { ...entry, targetSceneId: event.target.value || undefined } : entry) })}>
-          <option value="">自由续写</option>{project.scenes.map(scene => <option key={scene.id} value={scene.id}>{scene.title}</option>)}
+          <option value="">自由续写</option>{project.scenes.map(scene => <option key={scene.id} value={scene.id}>{scene.title}{scene.ending ? ' · 结局' : ''}</option>)}
         </select>
         <button type="button" title="删除选项" aria-label="删除选项" className="edit-icon" onClick={() => set({ ...item, choices: item.choices.filter((_, i) => i !== index) })}><X size={14} /></button>
+        <ChoiceRules choice={choice} index={index} variables={project.variables ?? []} onChange={fields => set({
+          ...item, choices: item.choices.map((entry, i) => i === index ? { ...entry, ...fields } : entry),
+        })} />
       </div>)}
-      <div><button type="button" className="edit-btn" onClick={() => set({ ...item, choices: [...item.choices, { text: '' }] })}><Plus size={14} />添加选项</button></div>
-    </Subsection>
+      {!item.ending && <div><button type="button" className="edit-btn" onClick={() => set({ ...item, choices: [...item.choices, { text: '' }] })}><Plus size={14} />添加选项</button></div>}
+    </Subsection>}
   </div>
 }
 
@@ -382,6 +392,7 @@ export default function Studio({ project, onProject, initialItemId, initialTab: 
         if (missing) throw new Error('请补全「' + look.name + '」中的表情差分「' + (missing.name || '未命名') + '」的名称和图片')
       }
     }
+    if (draft.kind === 'scenes' && draft.item.ending && !draft.item.ending.title.trim()) throw new Error('请填写结局名称')
     if (draft.kind === 'scenes' && draft.item.choices.some(choice => !choice.text.trim())) throw new Error('请填写每个分支选项的行动文字')
     if (draft.kind === 'project') {
       const { startTime, minutesPerTurn } = draft.item
@@ -391,7 +402,11 @@ export default function Studio({ project, onProject, initialItemId, initialTab: 
       const step = Number(minutesPerTurn)
       if (!minutesPerTurn.trim() || !Number.isSafeInteger(step) || step < 0) throw new Error('每次行动的推进分钟数须为非负整数')
       const current = project.timeSettings ?? DEFAULT_TIME_SETTINGS
-      const changes: Partial<Pick<Project, 'title' | 'worldview' | 'synopsis' | 'timeSettings' | 'dialogueBox'>> = {}
+      const changes: Partial<Pick<Project, 'title' | 'worldview' | 'synopsis' | 'timeSettings' | 'dialogueBox' | 'variables'>> = {}
+      if (draft.item.variables !== project.variables) {
+        if (draft.item.variables?.some(variable => !variable.name.trim())) throw new Error('请为每个剧情变量填写名称')
+        changes.variables = draft.item.variables
+      }
       if (draft.item.dialogueBox && draft.item.dialogueBox !== project.dialogueBox) {
         const settings = draft.item.dialogueBox
         for (const [id, style] of [['', settings.base] as const, ...Object.entries(settings.characters)]) {
@@ -549,6 +564,8 @@ export default function Studio({ project, onProject, initialItemId, initialTab: 
                 onChange={worldview => change({ ...draft, item: { ...draft.item, worldview } })} />
               <Field label="剧情大纲" rows={7} value={draft.item.synopsis} action={<AIButton label="让 AI 修改剧情大纲" onClick={() => showAI('plot')} />}
                 onChange={synopsis => change({ ...draft, item: { ...draft.item, synopsis } })} />
+              <VariableEditor variables={draft.item.variables ?? []} scenes={project.scenes}
+                onChange={variables => change({ ...draft, item: { ...draft.item, variables } })} />
               <DialogueBoxEditor project={project} value={draft.item.dialogueBox} targetId={boxActor?.id} onTarget={selectBoxTarget}
                 onChange={dialogueBox => change({ ...draft, item: { ...draft.item, dialogueBox } })} onUpload={uploadBoxBackground}
                 onAI={() => showAI('dialogueBox')} aiPanel={aiKind === 'dialogueBox' ? aiPanel : null} />
