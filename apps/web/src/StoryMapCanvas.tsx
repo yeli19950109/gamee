@@ -154,7 +154,8 @@ export default function StoryMapCanvas({ graph, selectedId, onSelect, focusReque
       if (!event.ctrlKey && !event.metaKey) return
       event.preventDefault()
       const box = element.getBoundingClientRect()
-      zoomBy(Math.exp(-limit(event.deltaY, -200, 200) * .012), { x: event.clientX - box.left, y: event.clientY - box.top })
+      const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? element.clientHeight : 1)
+      zoomBy(Math.exp(-limit(pixels, -240, 240) * .0025), { x: event.clientX - box.left, y: event.clientY - box.top })
     }
     element.addEventListener('wheel', wheel, { passive: false })
     return () => element.removeEventListener('wheel', wheel)
