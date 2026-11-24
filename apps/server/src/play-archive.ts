@@ -47,7 +47,7 @@ function packAlbum(db: Database, projectId: string, state: PlayState, raw: strin
   return JSON.stringify({ ...state, seenCgs })
 }
 
-function unpackSnapshot(db: Database, projectId: string, raw: string): PlayState {
+export function unpackSnapshot(db: Database, projectId: string, raw: string): PlayState {
   const state = JSON.parse(raw) as StoredPlay
   if (!state.seenCgs) return state as PlayState
   return { ...state, seenCgs: state.seenCgs.map(photo => {

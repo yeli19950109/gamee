@@ -182,6 +182,7 @@ export interface ProjectSummary {
 }
 
 export interface Project extends ProjectSummary {
+  originId?: string
   synopsis: string
   dialogueBox?: DialogueBoxSettings
   timeSettings?: TimeSettings
@@ -243,3 +244,5 @@ export { DEFAULT_TIME_SETTINGS, getGameTime, getCurrentMinutes, getNextMinutes, 
 export { createDemoProject, createEmptyProject } from './seed'
 
 export { getPerformanceLines, hasPerformanceOptions } from './performance-history'
+
+export type { PackageSnapshot, ProjectPackage, SavePackage } from './project-package'

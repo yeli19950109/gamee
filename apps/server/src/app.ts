@@ -6,10 +6,12 @@ import { runAuthorAgent } from './author-agent'
 import { HttpError } from './errors'
 import { validateBoxSettings } from './dialogue-box'
 import { importFile } from './imports'
+import { exportProjectPackage, importProjectPackage } from './project-package'
 import { readPhoneThread, sendPhoneMessage } from './phone'
 import { importLive2D, readLive2DAsset } from './model-assets'
 import { deleteItem, putItem, renderArt } from './items'
 import { advance, redraw, setGameTime, startPlay } from './play'
+import { exportNamedSave, importNamedSave } from './save-transfer'
 import { checkpoint, checkCursor, readArchive, restorePlay, savePlay } from './play-archive'
 import { aiBody, itemBody, itemParams, settingsBody } from './schema'
 import { publicSettings, readSettings, saveSettings } from './settings'
@@ -44,6 +46,14 @@ export function createApp(store: StudioStore) {
       if (!title) throw new HttpError(400, '请填写作品名')
       return store.insert(createEmptyProject(title))
     }, { body: t.Object({ title: t.String() }) })
+    .get('/api/projects/:id/export', ({ params, query, request }) =>
+      exportProjectPackage(store, params.id, query.includeProgress !== 'false', new URL(request.url).origin),
+    { query: t.Object({ includeProgress: t.Optional(t.Union([t.Literal('true'), t.Literal('false')])) }) })
+    .post('/api/projects/import', async ({ body, request, set }) => {
+      const project = await importProjectPackage(store, body.file, new URL(request.url).origin)
+      set.status = 201
+      return project
+    }, { body: t.Object({ file: t.File() }) })
     .get('/api/projects/:id', ({ params }) => store.read(params.id).project)
     .patch('/api/projects/:id', ({ params, body }) => store.edit(params.id, project => {
       if (body.title !== undefined) {
@@ -113,6 +123,13 @@ export function createApp(store: StudioStore) {
       store.edit(params.id, project => renderArt(project, body.kind, body.itemId, settings())),
     { body: t.Object({ kind: t.Union([t.Literal('portrait'), t.Literal('background')]), itemId: t.String() }) })
     .get('/api/projects/:id/play/archive', ({ params }) => readArchive(store, params.id))
+    .get('/api/projects/:id/play/saves/:saveId/export', ({ params, request }) =>
+      exportNamedSave(store, params.id, params.saveId, new URL(request.url).origin))
+    .post('/api/projects/:id/play/saves/import', async ({ params, body, request, set }) => {
+      const archive = await importNamedSave(store, params.id, body.file, new URL(request.url).origin)
+      set.status = 201
+      return archive
+    }, { body: t.Object({ file: t.File() }) })
     .post('/api/projects/:id/play/saves', ({ params, body }) => savePlay(store, params.id, body.name, body),
       { body: t.Object({ name: t.String(), ...cursorFields }) })
     .post('/api/projects/:id/play/saves/:saveId/load', ({ params, body }) => restorePlay(store, params.id, 'save', params.saveId, body ?? {}),

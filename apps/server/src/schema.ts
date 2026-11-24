@@ -11,7 +11,7 @@ const media = {
   imageExpressions: t.Optional(t.Array(t.Object({ id: value, name: value, url: value }))),
   live2dCatalog: t.Optional(t.Object({ motions: t.Array(motion), expressions: t.Array(value) })),
 }
-const character = t.Object({
+export const character = t.Object({
   ...media, portraitType: t.Optional(portraitType),
   looks: t.Optional(t.Array(t.Object({ ...media, id: value, name: value, portraitType }))),
   id: value, name: value, description: string, personality: string, firstMessage: string,
@@ -25,17 +25,19 @@ const performance = t.Optional(t.Array(t.Object({
   ...placement,
   characterId: value, lookId: t.Optional(string), expressionId: t.Optional(string), motion: t.Optional(motion),
 })))
-const lore = t.Object({ id: value, title: value, keys: t.Array(string), content: string, enabled: t.Boolean(), source })
+export const lore = t.Object({ id: value, title: value, keys: t.Array(string), content: string, enabled: t.Boolean(), source })
 const phaseImages = t.Object({ dawn: t.Optional(string), day: t.Optional(string), dusk: t.Optional(string), night: t.Optional(string) })
-const scene = t.Object({
+export const lineSchema = t.Object({ speaker: string, text: string, characterId: t.Optional(string), performance })
+export const choiceSchema = t.Object({ text: value, targetSceneId: t.Optional(string) })
+export const scene = t.Object({
   id: value, title: value, location: string, summary: string,
   backgroundPrompt: string, backgroundUrl: string, portraitCharacterId: t.Optional(string),
   phaseBackgrounds: t.Optional(phaseImages), phaseCgs: t.Optional(phaseImages), cgUrl: t.Optional(string),
   visualMode: t.Optional(t.Union([t.Literal('cg'), t.Literal('layered')])),
   castMode: t.Optional(t.Union([t.Literal('together'), t.Literal('speaking')])), castIds: t.Optional(t.Array(value)),
   initialStaging: t.Optional(t.Array(t.Object({ characterId: value, ...placement }))),
-  dialogue: t.Array(t.Object({ speaker: string, text: string, characterId: t.Optional(string), performance })),
-  choices: t.Array(t.Object({ text: value, targetSceneId: t.Optional(string) })),
+  dialogue: t.Array(lineSchema),
+  choices: t.Array(choiceSchema),
 })
 
 export const itemParams = t.Object({

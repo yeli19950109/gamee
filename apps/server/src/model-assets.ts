@@ -9,20 +9,20 @@ const types: Record<string, string> = {
   '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg',
 }
 
-export async function importLive2D(db: Database, files: File[], paths: string[]) {
-  if (paths.length !== files.length) throw new HttpError(400, '模型文件与相对路径不匹配')
-  const assets = new Map<string, File>()
-  for (const [i, path] of paths.entries()) {
-    if (path.startsWith('/') || path.includes('\\') || path.split('/').includes('..')) {
-      throw new HttpError(400, '请选择模型目录内的文件')
-    }
-    if (types[posix.extname(path).toLowerCase()]) assets.set(posix.normalize(path), files[i]!)
-  }
-  const entries = [...assets.keys()].filter(path => path.toLowerCase().endsWith('.model3.json'))
+export function isModelAssetPath(path: string) {
+  return Object.hasOwn(types, posix.extname(path).toLowerCase())
+}
+
+export function modelEntry(paths: Set<string>): string {
+  const entries = [...paths].filter(path => path.toLowerCase().endsWith('.model3.json'))
   if (entries.length !== 1) throw new HttpError(400, '请选择包含一个 .model3.json 入口和配套资源的模型目录')
   const entry = entries[0]!
+  return entry
+}
+
+export function validateModelManifest(entry: string, manifestText: string, paths: Set<string>) {
   let manifest
-  try { manifest = JSON.parse(await assets.get(entry)!.text()) }
+  try { manifest = JSON.parse(manifestText) }
   catch { throw new HttpError(400, '无法解析 .model3.json 文件') }
   const refs = manifest?.FileReferences
   if (typeof refs?.Moc !== 'string' || !Array.isArray(refs.Textures) || !refs.Textures.length) {
@@ -31,10 +31,25 @@ export async function importLive2D(db: Database, files: File[], paths: string[])
   const catalog = parseLive2DCatalog(manifest)
   for (const ref of [refs.Moc, ...refs.Textures]) {
     if (typeof ref !== 'string') throw new HttpError(400, '模型资源路径格式不正确')
-    if (!/^https?:\/\//i.test(ref) && !assets.has(posix.join(posix.dirname(entry), ref))) {
+    if (!/^https?:\/\//i.test(ref) && !paths.has(posix.join(posix.dirname(entry), ref))) {
       throw new HttpError(400, '模型目录缺少资源：' + ref)
     }
   }
+  return catalog
+}
+
+export async function importLive2D(db: Database, files: File[], paths: string[]) {
+  if (paths.length !== files.length) throw new HttpError(400, '模型文件与相对路径不匹配')
+  const assets = new Map<string, File>()
+  for (const [i, path] of paths.entries()) {
+    if (path.startsWith('/') || path.includes('\\') || path.split('/').includes('..')) {
+      throw new HttpError(400, '请选择模型目录内的文件')
+    }
+    if (isModelAssetPath(path)) assets.set(posix.normalize(path), files[i]!)
+  }
+  const pathsInBundle = new Set(assets.keys())
+  const entry = modelEntry(pathsInBundle)
+  const catalog = validateModelManifest(entry, await assets.get(entry)!.text(), pathsInBundle)
   const bundle = crypto.randomUUID()
   const rows = await Promise.all([...assets].map(async ([path, file]) => ({
     path, bytes: new Uint8Array(await file.arrayBuffer()),
